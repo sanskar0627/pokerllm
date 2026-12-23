@@ -15,7 +15,6 @@ export async function GET() {
     prisma.gameRecord.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
-      take: 50, // last 50 games
     }),
     prisma.aiPlayerProfile.findMany({
       where: { userId },
@@ -27,15 +26,18 @@ export async function GET() {
   ])
 
   // Compute stats
-  const totalGames = gameRecords.length
-  const wins = gameRecords.filter((g: { result: string | null }) => g.result === 'win').length
-  const losses = gameRecords.filter((g: { result: string | null }) => g.result === 'loss').length
-  const abandoned = gameRecords.filter((g: { result: string | null }) => g.result === 'abandoned').length
+  // Watched games are history only: the user didn't play them
+  const played = gameRecords.filter((g: { result: string | null }) => g.result !== 'watched')
+  const totalGames = played.length
+  const watched = gameRecords.length - totalGames
+  const wins = played.filter((g: { result: string | null }) => g.result === 'win').length
+  const losses = played.filter((g: { result: string | null }) => g.result === 'loss').length
+  const abandoned = played.filter((g: { result: string | null }) => g.result === 'abandoned').length
   const winRate = totalGames > 0 ? Math.round((wins / totalGames) * 100) : 0
 
   // Count games per AI model
   const aiModelCounts: Record<string, number> = {}
-  for (const record of gameRecords) {
+  for (const record of played) {
     for (const model of record.models) {
       aiModelCounts[model] = (aiModelCounts[model] || 0) + 1
     }
@@ -48,8 +50,8 @@ export async function GET() {
   let currentStreak = 0
   let longestStreak = 0
   let tempStreak = 0
-  // gameRecords are sorted desc by createdAt
-  for (const record of gameRecords) {
+  // played is sorted desc by createdAt
+  for (const record of played) {
     if (record.result === 'win') {
       tempStreak++
       if (tempStreak > longestStreak) longestStreak = tempStreak
@@ -58,7 +60,7 @@ export async function GET() {
     }
   }
   // Current streak = from most recent game backwards
-  for (const record of gameRecords) {
+  for (const record of played) {
     if (record.result === 'win') {
       currentStreak++
     } else {
@@ -67,7 +69,7 @@ export async function GET() {
   }
 
   // Total rounds played
-  const totalRounds = gameRecords.reduce((sum: number, g: { rounds: number }) => sum + g.rounds, 0)
+  const totalRounds = played.reduce((sum: number, g: { rounds: number }) => sum + g.rounds, 0)
 
   return NextResponse.json({
     user,
@@ -76,6 +78,7 @@ export async function GET() {
       wins,
       losses,
       abandoned,
+      watched,
       winRate,
       totalRounds,
       currentStreak,
@@ -84,7 +87,7 @@ export async function GET() {
       aiModelCounts,
     },
     aiProfiles,
-    gameRecords: gameRecords.map((g: { id: string; gameId: string; models: string[]; rounds: number; result: string | null; createdAt: Date }) => ({
+    gameRecords: gameRecords.slice(0, 50).map((g: { id: string; gameId: string; models: string[]; rounds: number; result: string | null; createdAt: Date }) => ({
       id: g.id,
       gameId: g.gameId,
       models: g.models,

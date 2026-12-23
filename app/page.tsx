@@ -1,28 +1,28 @@
 'use client'
 
 import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
-import { useRouter } from 'next/navigation'
+import dynamic from 'next/dynamic'
 import { useSession, signOut } from 'next-auth/react'
-import { useSocket } from '@/hooks/useSocket'
-import { LLMSelector } from '@/components/lobby/LLMSelector'
-import { AssetPreloader } from '@/components/game/AssetPreloader'
-import { GameModeToggle } from '@/components/lobby/GameModeToggle'
-import { PlayerSetup } from '@/components/lobby/PlayerSetup'
-import type { AIModel, CreateGameOptions } from '@/types/poker'
+import type { LobbySetup } from '@/components/lobby/Lobby'
+
+// Split out so visitors who only see the landing screen never download the
+// lobby (socket.io, framer-motion) or open a socket the server would reject.
+const loadLobby = () => import('@/components/lobby/Lobby').then(m => m.Lobby)
+const Lobby = dynamic(loadLobby)
 
 type Screen = 'home' | 'lobby'
 
 function FallingCards() {
   const cards = [
-    '/images/cards/A_spades.png',
-    '/images/cards/K_hearts.png',
-    '/images/cards/Q_diamonds.png',
-    '/images/cards/J_clubs.png',
-    '/images/cards/10_spades.png',
-    '/images/cards/A_hearts.png',
-    '/images/card-back.png',
-    '/images/cards/A_clubs.png',
-    '/images/cards/K_spades.png',
+    '/images/cards/A_spades.webp',
+    '/images/cards/K_hearts.webp',
+    '/images/cards/Q_diamonds.webp',
+    '/images/cards/J_clubs.webp',
+    '/images/cards/10_spades.webp',
+    '/images/cards/A_hearts.webp',
+    '/images/card-back.webp',
+    '/images/cards/A_clubs.webp',
+    '/images/cards/K_spades.webp',
   ]
 
   // Fewer cards, no blur filters — blur on animating layers is expensive to composite.
@@ -118,14 +118,15 @@ function CyclingAIText() {
   const [visible, setVisible] = useState(true)
 
   useEffect(() => {
+    let swap: ReturnType<typeof setTimeout>
     const interval = setInterval(() => {
       setVisible(false)
-      setTimeout(() => {
+      swap = setTimeout(() => {
         setIndex((i) => (i + 1) % AI_NAMES.length)
         setVisible(true)
       }, 400)
     }, 2500)
-    return () => clearInterval(interval)
+    return () => { clearInterval(interval); clearTimeout(swap) }
   }, [])
 
   const name = AI_NAMES[index]
@@ -152,77 +153,36 @@ function CyclingAIText() {
 }
 
 export default function HomePage() {
-  const router = useRouter()
-  const { data: session, status } = useSession()
-  const { socket, gameId, error: socketError } = useSocket()
+  const { data: session } = useSession()
 
   const [screen, setScreen] = useState<Screen>('home')
   const [transitioning, setTransitioning] = useState(false)
   const [transitionVisible, setTransitionVisible] = useState(false)
 
-  // Lobby state
-  const [selectedAIs, setSelectedAIs] = useState<AIModel[]>([])  // BYOK-only: seats unlock once a key is saved
-  const [watchOnly, setWatchOnly] = useState(false)
-  const [startingStack, setStartingStack] = useState(10_000)
-  const [smallBlind, setSmallBlind] = useState(100)
-  const [bigBlind, setBigBlind] = useState(200)
-  const [creating, setCreating] = useState(false)
-  const creatingRef = useRef(false)
+  const [setup, setSetup] = useState<LobbySetup>({
+    selectedAIs:   [],  // BYOK-only: seats unlock once a key is saved
+    watchOnly:     false,
+    startingStack: 10_000,
+    smallBlind:    100,
+    bigBlind:      200,
+  })
 
-  // Navigate to game when created — hard redirect for reliability with socket.io
-  useEffect(() => {
-    if (gameId) {
-      window.location.href = `/game/${gameId}`
-    }
-  }, [gameId])
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
+  useEffect(() => () => timersRef.current.forEach(clearTimeout), [])
 
-  // Reset creating state on socket error (so button becomes clickable again)
+  // Signed-in visitors are about to press PLAY — fetch the lobby code early
   useEffect(() => {
-    if (socketError && creating) {
-      creatingRef.current = false
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: re-enable the button after a socket error
-      setCreating(false)
-    }
-  }, [socketError, creating])
+    if (session) loadLobby().catch(() => {})  // <Lobby> retries on render
+  }, [session])
 
   function handlePlayClick() {
     setTransitioning(true)
     setTransitionVisible(true)
-    setTimeout(() => {
-      setScreen('lobby')
-      setTransitionVisible(false)
-      setTimeout(() => {
-        setTransitioning(false)
-      }, 300)
-    }, 1800)
-  }
-
-  // Watch mode needs 2+ AIs (they play each other). Play mode needs 1+.
-  const minAIs = watchOnly ? 2 : 1
-  const canStart = socket && selectedAIs.length >= minAIs && !creating
-
-  function handleCreate() {
-    if (!canStart || creatingRef.current) return
-    creatingRef.current = true  // synchronous guard — state update is async
-    setCreating(true)
-
-    // Use the authenticated user's name from session
-    const sessionName = session?.user?.name || session?.user?.email?.split('@')[0] || 'Player'
-    const opts: CreateGameOptions = {
-      humanPlayerName: watchOnly ? undefined : sessionName,
-      selectedAIs,
-      startingStack,
-      smallBlind,
-      bigBlind,
-      watchOnly,
-    }
-    socket.emit('create_game', opts)
-  }
-
-  function handleStackChange(stack: number, sb: number, bb: number) {
-    setStartingStack(stack)
-    setSmallBlind(sb)
-    setBigBlind(bb)
+    new Image().src = '/images/lobby-bg.webp'  // warm it behind the overlay
+    timersRef.current = [
+      setTimeout(() => { setScreen('lobby'); setTransitionVisible(false) }, 1800),
+      setTimeout(() => setTransitioning(false), 2100),
+    ]
   }
 
   // ─── Home Screen ────────────────────────────────────────────────────
@@ -230,18 +190,15 @@ export default function HomePage() {
     return (
       <main className="relative min-h-screen overflow-hidden flex items-center justify-center">
         {/* Background — responsive: mobile image for small screens, desktop for wide */}
-        <img
-          src="/images/home-bg-mobile.png"
-          alt=""
-          fetchPriority="high"
-          className="absolute inset-0 w-full h-full object-cover lg:hidden"
-        />
-        <img
-          src="/images/home-bg-desktop.png"
-          alt=""
-          fetchPriority="high"
-          className="absolute inset-0 w-full h-full object-cover hidden lg:block"
-        />
+        <picture>
+          <source media="(min-width: 1024px)" srcSet="/images/home-bg-desktop.webp" />
+          <img
+            src="/images/home-bg-mobile.webp"
+            alt=""
+            fetchPriority="high"
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        </picture>
         <div className="absolute inset-0 bg-black/30" />
 
         {/* Social links — top right */}
@@ -315,7 +272,7 @@ export default function HomePage() {
                 >
                   <div className="absolute inset-0 rounded-2xl bg-[#FFD700]/20 blur-xl group-hover:bg-[#FFD700]/30 transition-all duration-300 scale-110" />
                   <img
-                    src="/images/buttons/play-btn.png"
+                    src="/images/buttons/play-btn.webp"
                     alt="PLAY"
                     className="relative w-full h-full object-contain drop-shadow-[0_0_20px_rgba(255,215,0,0.3)]"
                     draggable={false}
@@ -418,11 +375,11 @@ export default function HomePage() {
             <div className="absolute inset-0 flex items-center justify-center z-10" style={{ paddingTop: '6%' }}>
               <div className="relative" style={{ width: 'clamp(280px, 60vw, 560px)', height: 'clamp(120px, 25vw, 200px)' }}>
                 {[
-                  { src: '/images/cards/A_spades.png',  xPct: -42, y: 12,  rot: -20, delay: '0s' },
-                  { src: '/images/cards/K_hearts.png',   xPct: -21, y: -4,  rot: -10, delay: '0.08s' },
-                  { src: '/images/cards/Q_diamonds.png', xPct: 0,   y: -10, rot: 0,   delay: '0.16s' },
-                  { src: '/images/cards/J_clubs.png',    xPct: 21,  y: -4,  rot: 10,  delay: '0.24s' },
-                  { src: '/images/cards/A_hearts.png',   xPct: 42,  y: 12,  rot: 20,  delay: '0.32s' },
+                  { src: '/images/cards/A_spades.webp',  xPct: -42, y: 12,  rot: -20, delay: '0s' },
+                  { src: '/images/cards/K_hearts.webp',   xPct: -21, y: -4,  rot: -10, delay: '0.08s' },
+                  { src: '/images/cards/Q_diamonds.webp', xPct: 0,   y: -10, rot: 0,   delay: '0.16s' },
+                  { src: '/images/cards/J_clubs.webp',    xPct: 21,  y: -4,  rot: 10,  delay: '0.24s' },
+                  { src: '/images/cards/A_hearts.webp',   xPct: 42,  y: 12,  rot: 20,  delay: '0.32s' },
                 ].map((card, i) => (
                   <img
                     key={i}
@@ -447,13 +404,13 @@ export default function HomePage() {
             {/* Scattered background cards (ambient, subtle) */}
             <div className="absolute inset-0 z-[5] pointer-events-none">
               {[
-                { src: '/images/card-back.png', left: '8%',  top: '30%', rot: -35, delay: '0.1s', scale: 0.5 },
-                { src: '/images/card-back.png', left: '85%', top: '25%', rot: 25,  delay: '0.2s', scale: 0.45 },
-                { src: '/images/card-back.png', left: '12%', top: '70%', rot: 15,  delay: '0.3s', scale: 0.4 },
-                { src: '/images/card-back.png', left: '78%', top: '72%', rot: -20, delay: '0.15s', scale: 0.5 },
-                { src: '/images/card-back.png', left: '50%', top: '82%', rot: 5,   delay: '0.25s', scale: 0.35 },
-                { src: '/images/card-back.png', left: '30%', top: '18%', rot: -10, delay: '0.35s', scale: 0.4 },
-                { src: '/images/card-back.png', left: '65%', top: '15%', rot: 30,  delay: '0.05s', scale: 0.45 },
+                { src: '/images/card-back.webp', left: '8%',  top: '30%', rot: -35, delay: '0.1s', scale: 0.5 },
+                { src: '/images/card-back.webp', left: '85%', top: '25%', rot: 25,  delay: '0.2s', scale: 0.45 },
+                { src: '/images/card-back.webp', left: '12%', top: '70%', rot: 15,  delay: '0.3s', scale: 0.4 },
+                { src: '/images/card-back.webp', left: '78%', top: '72%', rot: -20, delay: '0.15s', scale: 0.5 },
+                { src: '/images/card-back.webp', left: '50%', top: '82%', rot: 5,   delay: '0.25s', scale: 0.35 },
+                { src: '/images/card-back.webp', left: '30%', top: '18%', rot: -10, delay: '0.35s', scale: 0.4 },
+                { src: '/images/card-back.webp', left: '65%', top: '15%', rot: 30,  delay: '0.05s', scale: 0.45 },
               ].map((card, i) => (
                 <img
                   key={`bg-${i}`}
@@ -500,129 +457,6 @@ export default function HomePage() {
     )
   }
 
-
   // ─── Lobby Screen ───────────────────────────────────────────────────
-  return (
-    <main className="relative min-h-screen overflow-hidden">
-      {/* Warm the game-table asset cache while the player configures the
-          game — by the time they hit START, /game/:id paints instantly. */}
-      <AssetPreloader />
-      {/* Background */}
-      <img
-        src="/images/lobby-bg.png"
-        alt=""
-        className="absolute inset-0 w-full h-full object-cover"
-      />
-      <div className="absolute inset-0 bg-black/50" />
-
-      <div className="relative z-10 min-h-screen py-8 px-4">
-        <div className="max-w-2xl mx-auto">
-          {/* Header */}
-          <div className="flex items-center justify-between mb-6 sm:mb-8 animate-fade-up">
-            <button
-              onClick={() => setScreen('home')}
-              className="font-pixel text-[8px] sm:text-[10px] text-[#FFD700] hover:text-[#FFD700]/80 bg-black/40 border border-[#FFD700]/30 rounded-lg px-3 sm:px-4 py-1.5 sm:py-2 transition-all active:scale-95 tracking-wide shadow-md"
-            >
-              &larr; BACK
-            </button>
-            <h2 className="font-pixel text-[9px] sm:text-[11px] text-[#FFD700] tracking-[2px] sm:tracking-[3px] drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]">GAME SETUP</h2>
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <a
-                href="/settings/ai"
-                title="AI Provider settings"
-                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#FFD700]/10 border border-[#FFD700]/30 flex items-center justify-center shrink-0 hover:border-[#FFD700]/60 transition-colors touch-manipulation"
-              >
-                <svg className="w-3.5 h-3.5 text-[#FFD700]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="3" />
-                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                </svg>
-              </a>
-              <a
-                href="/profile"
-                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#FFD700]/10 border border-[#FFD700]/30 flex items-center justify-center shrink-0 hover:border-[#FFD700]/60 transition-colors touch-manipulation overflow-hidden"
-                title="Profile"
-              >
-                {session?.user?.image ? (
-                  <img src={session.user.image} alt="" className="w-full h-full rounded-full object-cover" />
-                ) : (
-                  <span className="font-pixel text-[7px] sm:text-[8px] text-[#FFD700]">
-                    {(session?.user?.name ?? session?.user?.email)?.[0]?.toUpperCase() ?? '?'}
-                  </span>
-                )}
-              </a>
-              <button
-                onClick={() => signOut({ callbackUrl: '/login' })}
-                className="font-pixel text-[8px] sm:text-[10px] text-red-400/80 hover:text-white bg-black/40 hover:bg-red-600 border border-red-500/30 hover:border-red-500 rounded-lg px-3 sm:px-4 py-1.5 sm:py-2 transition-all duration-200 active:scale-95 tracking-wide shadow-md hover:shadow-[0_0_16px_rgba(239,68,68,0.35)]"
-              >
-                LOGOUT
-              </button>
-            </div>
-          </div>
-
-          {/* Panel — shared dark-glass surface (matches auth cards) */}
-          <div className="relative panel-glass rounded-2xl p-4 sm:p-8 animate-fade-up">
-            {/* Gold hairline frame (inset) */}
-            <div
-              className="absolute inset-[5px] rounded-[12px] pointer-events-none"
-              style={{ boxShadow: 'inset 0 0 0 1px rgba(255,215,0,0.10)' }}
-            />
-
-            <div className="relative space-y-6 sm:space-y-8">
-              {/* Game mode toggle — switching watch(6 seats)→play(5 + you)
-                  trims the selection so START can never silently fail */}
-              <GameModeToggle
-                watchOnly={watchOnly}
-                onChange={(w) => {
-                  setWatchOnly(w)
-                  const cap = w ? 6 : 5
-                  if (selectedAIs.length > cap) setSelectedAIs(selectedAIs.slice(0, cap))
-                }}
-              />
-
-              {/* Player setup and game configuration presets */}
-              <PlayerSetup
-                startingStack={startingStack}
-                smallBlind={smallBlind}
-                bigBlind={bigBlind}
-                onStackChange={handleStackChange}
-              />
-
-              {/* AI selector */}
-              <LLMSelector selected={selectedAIs} onChange={setSelectedAIs} watchOnly={watchOnly} />
-
-              {/* Server rejection (e.g. seat cap, missing key) — always visible */}
-              {socketError && (
-                <div className="bg-red-500/10 border border-red-500/35 rounded-xl px-4 py-2.5 text-center">
-                  <p className="font-pixel text-[7px] sm:text-[8px] text-red-400 uppercase tracking-wide leading-relaxed">{socketError}</p>
-                </div>
-              )}
-
-              {/* Create button — matches auth primary button */}
-              <button
-                onClick={handleCreate}
-                disabled={!canStart}
-                className={`group relative w-full py-4.5 rounded-xl font-pixel text-[12px] tracking-[2px] transition-all duration-200 active:scale-[0.98] overflow-hidden
-                  ${!canStart
-                    ? 'bg-white/5 text-white/25 cursor-not-allowed border border-white/10'
-                    : 'text-[#1a0a2e] hover:-translate-y-0.5'
-                  }`}
-                style={canStart ? {
-                  background: 'linear-gradient(135deg, #FFE27A 0%, #FFD700 45%, #C49630 100%)',
-                  boxShadow: '0 6px 20px rgba(255,215,0,0.26), inset 0 1px 0 rgba(255,255,255,0.32)',
-                } : undefined}
-              >
-                {canStart && (
-                  <span className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 ease-out
-                                   bg-gradient-to-r from-transparent via-white/30 to-transparent pointer-events-none" />
-                )}
-                <span className="relative">
-                  {creating ? 'CREATING...' : watchOnly ? 'START WATCHING' : 'START GAME'}
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </main>
-  )
+  return <Lobby setup={setup} onSetupChange={setSetup} onBack={() => setScreen('home')} />
 }

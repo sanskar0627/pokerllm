@@ -22,25 +22,25 @@ const SUITS = ['hearts', 'diamonds', 'clubs', 'spades'] as const
 
 /** First-frame scene assets — decoded before the table is revealed. */
 const CRITICAL_ASSETS = [
-  '/images/table-room-bg.png',
+  '/images/table-room-bg.webp',
   '/images/tabletop-removebg-preview.png',
-  '/images/topbar-bg.png',
-  '/images/card-back.png',
-  '/images/avatar-placeholder.png',
+  '/images/topbar-bg.webp',
+  '/images/card-back.webp',
+  '/images/avatar-placeholder.webp',
   '/images/coin.png',
 ]
 
 const UI_ASSETS = [
   '/images/btn-minus.png',
   '/images/btn-plus.png',
-  '/images/raise-input-bg.png',
-  '/images/buttons/fold-btn.png',
-  '/images/buttons/fold-btn-pressed.png',
-  '/images/buttons/call-btn.png',
-  '/images/buttons/call-btn-pressed.png',
-  '/images/buttons/raise-btn.png',
-  '/images/buttons/raise-btn-pressed.png',
-  '/images/buttons/allin-btn.png',
+  '/images/raise-input-bg.webp',
+  '/images/buttons/fold-btn.webp',
+  '/images/buttons/fold-btn-pressed.webp',
+  '/images/buttons/call-btn.webp',
+  '/images/buttons/call-btn-pressed.webp',
+  '/images/buttons/raise-btn.webp',
+  '/images/buttons/raise-btn-pressed.webp',
+  '/images/buttons/allin-btn.webp',
 ]
 
 function decodeImage(url: string): Promise<void> {
@@ -83,7 +83,7 @@ export function AssetPreloader() {
     // Warm the long tail (52 cards + buttons) during idle time
     const urls = [
       ...UI_ASSETS,
-      ...SUITS.flatMap(s => RANKS.map(r => `/images/cards/${r}_${s}.png`)),
+      ...SUITS.flatMap(s => RANKS.map(r => `/images/cards/${r}_${s}.webp`)),
     ]
 
     let i = 0

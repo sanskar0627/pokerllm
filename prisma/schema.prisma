@@ -72,7 +72,7 @@ model GameRecord {
   gameId     String   // matches the in-memory socket game ID
   models     String[] // which AI models were used
   rounds     Int      // how many rounds played
-  result     String?  // 'win' | 'loss' | 'abandoned'
+  result     String?  // 'win' | 'loss' | 'abandoned' | 'watched' (spectated, not counted in stats)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

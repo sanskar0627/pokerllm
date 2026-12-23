@@ -44,9 +44,19 @@ export interface Player {
 export interface ActionLog {
   playerId: string
   action:   PlayerAction | 'post_sb' | 'post_bb'   // blind posting
-  amount:   number
+  amount:   number    // chips added by this action
+  total?:   number    // the player's bet on this street afterwards
   phase:    GamePhase
   ts:       number
+}
+
+export interface LegalActions {
+  callAmount: number    // chips needed to call, capped at the stack
+  canCheck:   boolean
+  canCall:    boolean
+  canRaise:   boolean
+  minRaiseTo: number    // raise amounts are total bets
+  maxRaiseTo: number    // all-in
 }
 
 // Summary of a completed hand — stored permanently for AI analysis
@@ -56,7 +66,7 @@ export interface HandSummary {
   communityCards: Card[]
   pot:            number
   playerActions:  Record<string, {  // keyed by playerId
-    actions: { action: string; amount: number; phase: string }[]
+    actions: { action: string; amount: number; total?: number; phase: string }[]
     finalBet: number
     folded:   boolean
     wentToShowdown: boolean
@@ -84,9 +94,11 @@ export interface PlayerStats {
   calls:         number
   raises:        number
   checks:        number
-  preflopRaises: number   // PFR — preflop raise count
+  preflopRaises: number   // every preflop raise, including re-raises
+  preflopRaiseHands?: number   // hands with at least one preflop raise (PFR)
   showdowns:     number
-  wins:          number
+  showdownWins?: number   // pots won at a real showdown
+  wins:          number   // pots won, including by everyone folding
   totalBet:      number   // total chips wagered across all hands
   foldToRaise:   number   // times folded after facing a raise
   facedRaise:    number   // times faced a raise (for fold-to-raise %)
@@ -221,7 +233,7 @@ export interface ClientToServerEvents {
   join_game:     (gameId: string, playerId: string) => void
   player_action: (payload: ActionPayload) => void
   create_game:   (opts: CreateGameOptions) => void
-  next_round:    (gameId: string) => void
+  next_round:    (gameId: string, seenAt?: number) => void
   send_chat:     (payload: { gameId: string; message: string }) => void
   leave_game:    (gameId: string) => void
 }
@@ -236,11 +248,13 @@ export interface ActionPayload {
 
 // ─── AI Memory & Thinking System ─────────────────────────────────────────────
 
-/** A single thought captured during an AI decision */
+/** One decision the AI made, with the reasoning behind it */
 export interface AIThought {
   roundNumber: number
+  hand?:       number        // unique per deal (roundNumber repeats after preflop folds)
   phase:       GamePhase
-  thinking:    string        // the AI's reasoning for this action
+  thinking:    string
+  plan?:       string        // what it intends to do on later streets
   action:      PlayerAction
   amount:      number
 }
@@ -253,12 +267,20 @@ export interface AIReflection {
   selfCritique:   string       // what the AI would do differently
 }
 
+/** A remembered observation. Repeats strengthen a note instead of duplicating it. */
+export interface MemoryNote {
+  text: string
+  hand: number     // hand it was last confirmed on
+  seen: number     // how many times it has been observed
+}
+
 /** Per-game memory for a single AI player */
 export interface AIGameMemory {
-  thoughts:       AIThought[]       // decision log across all rounds
-  reflections:    AIReflection[]    // post-hand analyses
-  opponentNotes:  Record<string, string[]>  // accumulated reads per opponent
-  strategyNotes:  string[]          // cross-hand strategy adjustments
+  thoughts:       AIThought[]
+  reflections:    AIReflection[]
+  opponentNotes:  Record<string, MemoryNote[]>  // reads per opponent id
+  strategyNotes:  MemoryNote[]                  // what works at this table
+  selfNotes:      MemoryNote[]                  // its own leaks and corrections
 }
 
 /** Sent to client after each showdown */

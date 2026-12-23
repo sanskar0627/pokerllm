@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { nanoid } from 'nanoid'
 import { sendVerificationEmail } from '@/lib/email'
 import { rateLimit, clientIpFrom } from '@/lib/rateLimit'
+import { hashToken, normalizeEmail, verifyWaitCookie } from '@/lib/apiSecurity'
 
 export async function POST(req: Request) {
   try {
@@ -16,68 +17,46 @@ export async function POST(req: Request) {
       )
     }
 
-    const body = await req.json()
-    const { email } = body
-
+    const body = await req.json().catch(() => null)
+    const email = normalizeEmail((body as Record<string, unknown> | null)?.email)
     if (!email) {
       return NextResponse.json(
-        { error: 'Email is required' },
+        { error: 'A valid email is required' },
         { status: 400 }
       )
     }
 
-    const trimmedEmail = email.toLowerCase().trim()
+    // The same answer in every case below — never reveal whether an account
+    // exists, is verified, or whether the mail went out.
+    const res = NextResponse.json({ message: 'If that email exists, a new verification link has been sent.' })
+    res.cookies.set(verifyWaitCookie(email))
 
-    // Per-email limit: stops anyone from email-bombing one address (max 3 / 15 min).
-    const emailRl = rateLimit(`resend:email:${trimmedEmail}`, 3, 15 * 60 * 1000)
-    if (!emailRl.allowed) {
-      // Generic success response — don't reveal anything about the address.
-      return NextResponse.json({ message: 'If that email exists, a new verification link has been sent.' })
-    }
+    // Per-email limit: stops anyone from email-bombing one address (max 4 / 15 min, sign-up included).
+    if (!rateLimit(`resend:email:${email}`, 4, 15 * 60 * 1000).allowed) return res
 
-    // Find user
-    const user = await prisma.user.findUnique({
-      where: { email: trimmedEmail },
+    // Only a pending password sign-up has anything to verify. Google accounts
+    // must not get a token: it would mark them as an abandoned sign-up.
+    const user = await prisma.user.findFirst({
+      where: { email, emailVerified: null, passwordHash: { not: null }, accounts: { none: {} } },
+      select: { id: true },
     })
+    if (!user) return res
 
-    if (!user) {
-      // Don't reveal if user exists or not
-      return NextResponse.json({ message: 'If that email exists, a new verification link has been sent.' })
-    }
-
-    if (user.emailVerified) {
-      // Don't reveal verification status — return same generic message
-      return NextResponse.json({ message: 'If that email exists, a new verification link has been sent.' })
-    }
-
-    // Delete any existing tokens for this email
     await prisma.verificationToken.deleteMany({
-      where: { identifier: trimmedEmail },
+      where: { identifier: email },
     })
 
-    // Create new token
     const token = nanoid(32)
-    const expires = new Date(Date.now() + 15 * 60 * 1000) // 15 minutes
-
     await prisma.verificationToken.create({
       data: {
-        identifier: trimmedEmail,
-        token,
-        expires,
+        identifier: email,
+        token: hashToken(token),
+        expires: new Date(Date.now() + 15 * 60 * 1000), // 15 minutes
       },
     })
 
-    // Send new verification email
-    const emailResult = await sendVerificationEmail(trimmedEmail, token)
-    if (!emailResult.success) {
-      console.warn(`[Email] Failed to resend verification to ${trimmedEmail}`)
-      return NextResponse.json(
-        { error: 'Failed to send email. Please try again.' },
-        { status: 500 }
-      )
-    }
-
-    return NextResponse.json({ message: 'Verification email sent!' })
+    void sendVerificationEmail(email, token)   // logs its own failures
+    return res
   } catch (error) {
     console.error('Resend verification error:', error)
     return NextResponse.json(

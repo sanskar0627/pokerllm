@@ -60,13 +60,15 @@ export function useSocket(): UseSocketReturn {
   const [turnTimer, setTurnTimer] = useState<TurnTimerPayload | null>(null)
   const [aiStatusMessages, setAiStatusMessages] = useState<AIStatusPayload[]>([])
   const [aiThinkingLog, setAiThinkingLog] = useState<AIThinkingEntry[]>([])
+  const nextRoundRef  = useRef(false)
+  const seenAtRef     = useRef<number | undefined>(undefined)   // the hand on screen
   const chatTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
   useEffect(() => {
     const socket: AppSocket = io({ path: '/socket.io' })
     socketRef.current = socket
 
-    socket.on('connect',      ()     => setConnected(true))
+    socket.on('connect',      ()     => { setConnected(true); setError(null) })
     socket.on('disconnect',   ()     => setConnected(false))
     socket.on('connect_error', (err) => {
       setConnected(false)
@@ -82,28 +84,34 @@ export function useSocket(): UseSocketReturn {
     })
     socket.on('game_state',   state  => {
       setGameState(state)
-      // Only clear winners when we're past the showdown (new round started)
-      if (state.phase !== 'showdown') setWinners(null)
+      seenAtRef.current = state.lastActionAt
+      // The state carries the winners, so a refresh at showdown still gets the
+      // result and its CONTINUE button
+      setWinners(state.phase === 'showdown' ? state.winners ?? null : null)
+      setThinkingId(null)   // the server names the next AI right after this
+      if (state.phase === 'showdown' || state.phase === 'ended') setTurnTimer(null)
+      nextRoundRef.current = false
     })
     socket.on('game_created', id     => setGameId(id))
     socket.on('game_over',    w      => setWinners(w))
-    socket.on('game_error',   msg    => { setError(msg); setTimeout(() => setError(null), 5000) })
+    socket.on('game_error',   msg    => {
+      setError(msg)
+      setTimeout(() => setError(prev => prev === msg ? null : prev), 5000)
+    })
     socket.on('ai_reflections', (payload) => {
       // Accumulate reflections across rounds
       setAiReflections(prev => [...prev, ...payload.reflections])
     })
-    socket.on('llm_thinking', id     => {
-      setThinkingId(id)
-      setTimeout(() => setThinkingId(prev => prev === id ? null : prev), 15_000)
-    })
+    socket.on('llm_thinking', id     => setThinkingId(id))
     socket.on('ai_chat', (msg: AIChatMessage) => {
       // Show chat bubble for this player
       setChatBubbles(prev => ({ ...prev, [msg.playerId]: msg.message }))
-      // Add to persistent chat log (keep last 50 messages). If this is the
-      // server echo of our own optimistic entry, replace it instead of
-      // appending — no duplicates, no reordering.
+      // Add to persistent chat log (keep last 50 messages). Our own message
+      // replaces its optimistic entry. Match by sender, not text: the server
+      // may have cleaned the text up.
+      const fromHuman = /^(human|spectator)_/.test(msg.playerId)
       setChatLog(prev => {
-        const idx = prev.findIndex(e => e.pending && e.message === msg.message)
+        const idx = fromHuman ? prev.findIndex(e => e.pending) : -1
         const entry = {
           playerId: msg.playerId,
           playerName: msg.playerName,
@@ -135,7 +143,7 @@ export function useSocket(): UseSocketReturn {
       if (payload.phase === 'expired') {
         // Clear timer after a brief delay so UI can show "0"
         setTurnTimer(payload)
-        setTimeout(() => setTurnTimer(null), 1500)
+        setTimeout(() => setTurnTimer(prev => prev === payload ? null : prev), 1500)
       } else {
         setTurnTimer(payload)
       }
@@ -159,21 +167,14 @@ export function useSocket(): UseSocketReturn {
     }
   }, [])
 
-  // Clear thinkingId when game state updates
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: clear the thinking spinner the moment fresh state lands
-    if (gameState) setThinkingId(null)
-  }, [gameState])
-
   const clearWinners = useCallback(() => setWinners(null), [])
   const clearError   = useCallback(() => setError(null), [])
-  const nextRoundRef = useRef(false)
   const nextRound    = useCallback((gid: string) => {
     if (nextRoundRef.current) return          // prevent double-clicks
     nextRoundRef.current = true
     setWinners(null)                          // clear modal immediately — no stale overlap
-    socketRef.current?.emit('next_round', gid)
-    // Reset guard after server has had time to respond
+    socketRef.current?.emit('next_round', gid, seenAtRef.current)
+    // The next game_state resets the guard; this covers a lost request
     setTimeout(() => { nextRoundRef.current = false }, 2000)
   }, [])
 
@@ -181,14 +182,16 @@ export function useSocket(): UseSocketReturn {
     const msg = message.trim()
     if (!msg) return
     // Optimistic echo: show the message instantly; the server broadcast
-    // replaces this entry (matched by `pending` + text) when it arrives.
-    setChatLog(prev => [...prev.slice(-49), {
+    // replaces this entry when it arrives. If it never does, take it back.
+    const entry: ChatLogEntry = {
       playerId: 'local_pending',
       playerName: senderName,
       message: msg,
       ts: Date.now(),
       pending: true,
-    }])
+    }
+    setChatLog(prev => [...prev.slice(-49), entry])
+    setTimeout(() => setChatLog(prev => prev.filter(e => e !== entry)), 5000)
     socketRef.current?.emit('send_chat', { gameId: gid, message: msg })
   }, [])
 

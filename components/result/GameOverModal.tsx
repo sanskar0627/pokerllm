@@ -149,7 +149,11 @@ export function GameOverModal({ players, playerId, aiReflections }: Props) {
   let subtitle = `${winner?.name} has won all the chips!`
   let headingColor = "text-[#FFD700] drop-shadow-[0_0_12px_rgba(255,215,0,0.5)]"
 
-  if (!isWatchMode) {
+  // LEFT from another tab: several players still have chips, so nobody won
+  if (players.filter(p => p.isActive).length > 1) {
+    title = "GAME ENDED"
+    subtitle = "The table was closed before anyone won all the chips."
+  } else if (!isWatchMode) {
     if (isSelfWinner) {
       title = "VICTORY!"
       subtitle = "You defeated the neural networks and took all the chips!"
@@ -277,7 +281,7 @@ export function GameOverModal({ players, playerId, aiReflections }: Props) {
             className="relative w-full h-12 sm:h-13 overflow-hidden rounded-xl active:scale-[0.97] hover:scale-[1.01] hover:brightness-105 duration-200 transition-all shadow-lg touch-manipulation"
           >
             <img
-              src="/images/buttons/play-btn.png"
+              src="/images/buttons/play-btn.webp"
               alt="Lobby"
               className="absolute inset-0 w-full h-full object-cover"
               draggable={false}

@@ -71,7 +71,7 @@ export function decryptApiKey(stored: string, ownerUserId: string): string {
   if (version !== VERSION || !ivB64 || !ctB64 || !tagB64) {
     throw new Error('Unrecognized encrypted key format')
   }
-  const decipher = createDecipheriv('aes-256-gcm', masterKey(), b64u.dec(ivB64))
+  const decipher = createDecipheriv('aes-256-gcm', masterKey(), b64u.dec(ivB64), { authTagLength: 16 })
   decipher.setAAD(Buffer.from(ownerUserId, 'utf8'))
   decipher.setAuthTag(b64u.dec(tagB64))
   return Buffer.concat([decipher.update(b64u.dec(ctB64)), decipher.final()]).toString('utf8')

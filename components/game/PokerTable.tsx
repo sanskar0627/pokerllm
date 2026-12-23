@@ -118,6 +118,11 @@ export function PokerTable({ gameState, playerId, thinkingId, winners, aiReflect
   const { players, dealerIdx, currentTurnIdx } = gameState
   const winnerIds = new Set(winners?.map(w => w.playerId) ?? [])
 
+  // What it costs to call: for you while you're in the hand, else for whoever acts
+  const me = players.find(p => p.id === playerId && p.isActive && !p.folded)
+  const caller = me ?? players[currentTurnIdx]
+  const toCall = caller ? Math.min(Math.max(0, gameState.currentBet - caller.bet), caller.stack) : 0
+
   function seat(player: ClientPlayer) {
     const idx = players.indexOf(player)
     return (
@@ -224,7 +229,7 @@ export function PokerTable({ gameState, playerId, thinkingId, winners, aiReflect
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 sm:gap-4 px-2 sm:px-12">
             <PotDisplay
               pot={gameState.pot}
-              currentBet={gameState.currentBet}
+              toCall={gameState.phase === 'showdown' || gameState.phase === 'ended' ? 0 : toCall}
               phase={gameState.phase}
               roundNumber={gameState.roundNumber}
               bigBlind={gameState.bigBlind}

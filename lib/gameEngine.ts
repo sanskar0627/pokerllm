@@ -1,9 +1,10 @@
 import type {
   Card, Suit, Rank, GameState, Player, PlayerAction,
   CreateGameOptions, ClientGameState, ClientPlayer, AIModel,
-  HandSummary
+  HandSummary, PlayerStats, LegalActions
 } from '@/types/poker'
 import { getBestHand } from '@/lib/handEvaluator'
+import { classifyMade } from '@/lib/pokerMath'
 
 const SUITS: Suit[] = ['hearts', 'diamonds', 'clubs', 'spades']
 const RANKS: Rank[] = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A']
@@ -41,6 +42,27 @@ export function shuffleDeck(deck: Card[]): Card[] {
   return d
 }
 
+const AI_NAMES: Record<AIModel, string> = {
+  claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', grok: 'Grok',
+  deepseek: 'DeepSeek', groq: 'Groq', custom: 'Custom AI',
+}
+
+function emptyStats(startingStack: number): PlayerStats {
+  return {
+    handsPlayed: 0, vpipHands: 0, folds: 0, calls: 0, raises: 0,
+    checks: 0, preflopRaises: 0, preflopRaiseHands: 0, showdowns: 0, showdownWins: 0, wins: 0, totalBet: 0,
+    foldToRaise: 0, facedRaise: 0,
+    startingStack, stackHistory: [],
+    biggestWin: 0, biggestLoss: 0,
+    currentStreak: 0, longestWinStreak: 0, longestLoseStreak: 0,
+    bluffsDetected: 0, bluffAttempts: 0,
+    preflopFolds: 0, preflopCalls: 0, preflopChecks: 0,
+    flopRaises: 0, flopCalls: 0, flopFolds: 0, flopChecks: 0,
+    turnRaises: 0, turnCalls: 0, turnFolds: 0, turnChecks: 0,
+    riverRaises: 0, riverCalls: 0, riverFolds: 0, riverChecks: 0,
+  }
+}
+
 // ─── Game creation ───────────────────────────────────────────────────────────
 
 export function createGame(opts: CreateGameOptions, gameId: string, userId: string = ''): GameState {
@@ -51,7 +73,7 @@ export function createGame(opts: CreateGameOptions, gameId: string, userId: stri
   for (const model of opts.selectedAIs) {
     players.push({
       id:        model,
-      name:      model.charAt(0).toUpperCase() + model.slice(1),
+      name:      AI_NAMES[model as AIModel] ?? model,
       stack:     opts.startingStack,
       cards:     [],
       bet:       0,
@@ -105,30 +127,8 @@ export function createGame(opts: CreateGameOptions, gameId: string, userId: stri
     bigBlindIdx   = getNextSeatIdx(players, smallBlindIdx)
   }
 
-  // Initialize cumulative stats for all players
-  const playerStats: Record<string, import('@/types/poker').PlayerStats> = {}
-  for (const p of players) {
-    playerStats[p.id] = {
-      handsPlayed: 0, vpipHands: 0, folds: 0, calls: 0, raises: 0,
-      checks: 0, preflopRaises: 0, showdowns: 0, wins: 0, totalBet: 0,
-      foldToRaise: 0, facedRaise: 0,
-      // Extended tracking
-      startingStack: p.stack,
-      stackHistory: [],
-      biggestWin: 0,
-      biggestLoss: 0,
-      currentStreak: 0,
-      longestWinStreak: 0,
-      longestLoseStreak: 0,
-      bluffsDetected: 0,
-      bluffAttempts: 0,
-      // Phase-specific counts
-      preflopFolds: 0, preflopCalls: 0, preflopChecks: 0,
-      flopRaises: 0, flopCalls: 0, flopFolds: 0, flopChecks: 0,
-      turnRaises: 0, turnCalls: 0, turnFolds: 0, turnChecks: 0,
-      riverRaises: 0, riverCalls: 0, riverFolds: 0, riverChecks: 0,
-    }
-  }
+  const playerStats: Record<string, PlayerStats> = {}
+  for (const p of players) playerStats[p.id] = emptyStats(p.stack)
 
   return {
     id:             gameId,
@@ -196,30 +196,28 @@ export function dealHoleCards(state: GameState): GameState {
     totalBet: bb,
   }
 
-  const pot = sb + bb
-  const firstTurnIdx = getNextActivePlayerIdx(
-    { ...state, players },
-    bbIdx
-  )
-
   const now = Date.now()
 
-  return {
+  const dealt: GameState = {
     ...state,
     phase:          'preflop',
     players,
     deck,
-    pot,
-    currentBet:     bb,
+    pot:            sb + bb,
+    // A short big blind still leaves the full blind to call
+    currentBet:     state.bigBlind,
     lastRaiseSize:  state.bigBlind,   // min raise = 1 BB at start of hand
-    currentTurnIdx: firstTurnIdx,
+    currentTurnIdx: getNextActivePlayerIdx({ ...state, players }, bbIdx),
     lastActionAt:   now,
     log: [
       ...state.log,
-      { playerId: players[sbIdx].id, action: 'post_sb' as const, amount: sb, phase: 'preflop', ts: now },
-      { playerId: players[bbIdx].id, action: 'post_bb' as const, amount: bb, phase: 'preflop', ts: now },
+      { playerId: players[sbIdx].id, action: 'post_sb' as const, amount: sb, total: sb, phase: 'preflop', ts: now },
+      { playerId: players[bbIdx].id, action: 'post_bb' as const, amount: bb, total: bb, phase: 'preflop', ts: now },
     ],
   }
+
+  // Blinds can put players all-in with nobody left to bet: run it out now
+  return isBettingRoundOver(dealt) ? finishStreet(dealt) : dealt
 }
 
 // ─── Community cards ──────────────────────────────────────────────────────────
@@ -264,6 +262,59 @@ export function advancePhase(state: GameState): GameState {
   return next
 }
 
+/** Close the current street, running out the board when betting is over. */
+function finishStreet(state: GameState): GameState {
+  let next = advancePhase(returnUncalledBet(state))
+  while (next.phase !== 'showdown' && shouldAutoAdvance(next)) next = advancePhase(next)
+  return next
+}
+
+/**
+ * Give back the part of the biggest bet nobody could match. Left in the pot it
+ * would become a "side pot" with one entrant, and the loser of an all-in would
+ * be announced as a winner of their own chips.
+ */
+function returnUncalledBet(state: GameState): GameState {
+  const byBet = state.players.filter(p => p.isActive).sort((a, b) => b.totalBet - a.totalBet)
+  const top = byBet[0]
+  const extra = top ? top.totalBet - (byBet[1]?.totalBet ?? 0) : 0
+  if (extra <= 0 || top.folded) return state
+  return {
+    ...state,
+    pot: state.pot - extra,
+    players: state.players.map(p => p.id === top.id
+      ? { ...p, stack: p.stack + extra, totalBet: p.totalBet - extra, bet: Math.max(0, p.bet - extra) }
+      : p),
+  }
+}
+
+// ─── Legal actions ────────────────────────────────────────────────────────────
+
+/** What a player may do right now. Shared by the server, the AI prompt and the UI. */
+export function getLegalActions(
+  state: Pick<GameState, 'currentBet' | 'lastRaiseSize' | 'bigBlind'> & {
+    players: Pick<Player, 'id' | 'stack' | 'bet' | 'folded' | 'isActive' | 'hasActed'>[]
+  },
+  playerId: string,
+): LegalActions {
+  const p = state.players.find(q => q.id === playerId)
+  if (!p) return { callAmount: 0, canCheck: false, canCall: false, canRaise: false, minRaiseTo: 0, maxRaiseTo: 0 }
+
+  const owed = Math.max(0, state.currentBet - p.bet)
+  const maxRaiseTo = p.stack + p.bet
+  // hasActed is still set on our turn only when short all-ins brought the action
+  // back. That does not reopen the betting unless together they add a full raise.
+  const someoneCanRespond = state.players.some(q => q.id !== p.id && q.isActive && !q.folded && q.stack > 0)
+  return {
+    callAmount: Math.min(owed, p.stack),
+    canCheck:   owed === 0,
+    canCall:    owed > 0 && p.stack > 0,
+    canRaise:   p.stack > owed && (!p.hasActed || owed >= state.lastRaiseSize) && someoneCanRespond,
+    minRaiseTo: Math.min(state.currentBet + (state.lastRaiseSize || state.bigBlind), maxRaiseTo),
+    maxRaiseTo,
+  }
+}
+
 // ─── Action processing ────────────────────────────────────────────────────────
 
 export function processAction(
@@ -284,17 +335,25 @@ export function processAction(
   let chipsMoved = 0
   const now = Date.now()
 
+  const legal = getLegalActions(state, playerId)
+  let logged = action
+
+  // Shoving for no more than the call is just a call
+  if (action === 'raise' && !(legal.maxRaiseTo > currentBet) && legal.canCall) logged = action = 'call'
+  // Calling nothing is a check
+  if (action === 'call' && legal.canCheck) logged = action = 'check'
+
   if (action === 'fold') {
     players[playerIdx] = { ...player, folded: true, hasActed: true }
 
   } else if (action === 'check') {
-    if (state.currentBet !== player.bet) {
+    if (!legal.canCheck) {
       throw new Error('Cannot check — there is a bet to call')
     }
     players[playerIdx] = { ...player, hasActed: true }
 
   } else if (action === 'call') {
-    const owed = Math.min(currentBet - player.bet, player.stack)
+    const owed = legal.callAmount
     players[playerIdx] = {
       ...player,
       stack:    player.stack - owed,
@@ -306,20 +365,19 @@ export function processAction(
     chipsMoved = owed
 
   } else if (action === 'raise') {
-    const raiseTotal = amount ?? currentBet * 2
-
-    // ── Validate the raise. A raise MUST exceed the current bet, and the
-    //    player must actually commit positive chips. Without this, a client
-    //    could send { action:'raise', amount:0 } (or any amount <= their own
-    //    bet), making `owed` negative — which would ADD chips to their stack
-    //    and corrupt the pot/currentBet. This is the chip-minting exploit.
-    if (!Number.isFinite(raiseTotal) || raiseTotal <= currentBet) {
+    // Validate here, not only in the UI: a raise at or below the current bet
+    // would make `owed` negative and mint chips.
+    const raiseTotal = Math.min(amount ?? legal.minRaiseTo, legal.maxRaiseTo)
+    if (!Number.isInteger(raiseTotal) || raiseTotal <= currentBet) {
       throw new Error('Raise must be greater than the current bet')
     }
-    const owed = Math.min(raiseTotal - player.bet, player.stack)
-    if (owed <= 0) {
-      throw new Error('Raise must commit additional chips')
+    if (!legal.canRaise) {
+      throw new Error('You can only call or fold here')
     }
+    if (raiseTotal < legal.minRaiseTo) {
+      throw new Error(`Minimum raise is to ${legal.minRaiseTo}`)
+    }
+    const owed = raiseTotal - player.bet
     players[playerIdx] = {
       ...player,
       stack:    player.stack - owed,
@@ -351,10 +409,10 @@ export function processAction(
     // Short all-in: currentBet increases but action does NOT reopen
   }
 
-  // Always log the incremental chips moved (what the player actually put in this action)
+  // amount = chips added by this action, total = the player's bet after it
   const newLog = [
     ...state.log,
-    { playerId, action, amount: chipsMoved, phase: state.phase, ts: now },
+    { playerId, action: logged, amount: chipsMoved, total: players[playerIdx].bet, phase: state.phase, ts: now },
   ]
 
   // Count active (non-folded) players
@@ -363,9 +421,7 @@ export function processAction(
   // Only one player left — jump to showdown
   if (activePlayers.length === 1) {
     return {
-      ...state,
-      players,
-      pot,
+      ...returnUncalledBet({ ...state, players, pot }),
       currentBet,
       lastRaiseSize,
       phase:          'showdown',
@@ -386,13 +442,7 @@ export function processAction(
   }
 
   if (isBettingRoundOver(nextState)) {
-    nextState = advancePhase(nextState)
-
-    // When all remaining players are all-in (or only 1 has chips),
-    // no meaningful betting can happen — auto-deal to showdown.
-    while (nextState.phase !== 'showdown' && shouldAutoAdvance(nextState)) {
-      nextState = advancePhase(nextState)
-    }
+    nextState = finishStreet(nextState)
   } else {
     nextState = {
       ...nextState,
@@ -405,19 +455,25 @@ export function processAction(
 
 // ─── Turn helpers ─────────────────────────────────────────────────────────────
 
+/** Next player who can still act. All-in players are skipped: they have no decision left. */
 export function getNextActivePlayerIdx(state: GameState, fromIdx: number): number {
   const len = state.players.length
   for (let i = 1; i <= len; i++) {
     const idx = (fromIdx + i) % len
     const p = state.players[idx]
-    if (p.isActive && !p.folded) return idx
+    if (p.isActive && !p.folded && p.stack > 0) return idx
   }
   return fromIdx
 }
 
 export function isBettingRoundOver(state: GameState): boolean {
-  const active = state.players.filter(p => p.isActive && !p.folded)
-  return active.every(p => p.hasActed && (p.bet === state.currentBet || p.stack === 0))
+  const live = state.players.filter(p => p.isActive && !p.folded)
+  const canAct = live.filter(p => p.stack > 0)
+  // One player with chips against all-ins: done once they match the biggest shove
+  if (canAct.length === 1) {
+    return live.every(p => p === canAct[0] || p.bet <= canAct[0].bet)
+  }
+  return canAct.every(p => p.hasActed && p.bet === state.currentBet)
 }
 
 /**
@@ -431,54 +487,22 @@ export function shouldAutoAdvance(state: GameState): boolean {
   return canAct.length < 2
 }
 
-// ─── Blind rotation ───────────────────────────────────────────────────────────
+// ─── Hand archive ─────────────────────────────────────────────────────────────
 
-export function rotateBlinds(state: GameState): GameState {
-  const len = state.players.length
-
-  const nextActive = (from: number) => {
-    for (let i = 1; i <= len; i++) {
-      const idx = (from + i) % len
-      if (state.players[idx].isActive) return idx
-    }
-    return from
-  }
-
-  const dealerIdx = nextActive(state.dealerIdx)
-
-  // Heads-up (2 active): Dealer = SB, other = BB
-  // 3+ active: SB = left of dealer, BB = left of SB
-  const activeCount = state.players.filter(p => p.isActive).length
-  let smallBlindIdx: number
-  let bigBlindIdx: number
-  if (activeCount === 2) {
-    smallBlindIdx = dealerIdx
-    bigBlindIdx   = nextActive(dealerIdx)
-  } else {
-    smallBlindIdx = nextActive(dealerIdx)
-    bigBlindIdx   = nextActive(smallBlindIdx)
-  }
+/** Record the finished hand in handHistory and playerStats. Nothing else changes. */
+export function archiveHand(state: GameState): GameState {
+  // Cards are only public if two or more players were left to compare them
+  const contested = state.phase === 'showdown'
+    && state.players.filter(p => p.cards.length > 0 && !p.folded).length > 1
 
   // ── Accumulate per-player stats from this hand's log before clearing ──
   const updatedStats = { ...state.playerStats }
   for (const p of state.players) {
-    if (!updatedStats[p.id]) {
-      updatedStats[p.id] = {
-        handsPlayed: 0, vpipHands: 0, folds: 0, calls: 0, raises: 0,
-        checks: 0, preflopRaises: 0, showdowns: 0, wins: 0, totalBet: 0,
-        foldToRaise: 0, facedRaise: 0,
-        startingStack: p.stack, stackHistory: [],
-        biggestWin: 0, biggestLoss: 0,
-        currentStreak: 0, longestWinStreak: 0, longestLoseStreak: 0,
-        bluffsDetected: 0, bluffAttempts: 0,
-        preflopFolds: 0, preflopCalls: 0, preflopChecks: 0,
-        flopRaises: 0, flopCalls: 0, flopFolds: 0, flopChecks: 0,
-        turnRaises: 0, turnCalls: 0, turnFolds: 0, turnChecks: 0,
-        riverRaises: 0, riverCalls: 0, riverFolds: 0, riverChecks: 0,
-      }
-    }
+    // Dealt in, even if this hand just busted them (isActive is already false then)
+    if (p.cards.length === 0) continue
+    if (!updatedStats[p.id]) updatedStats[p.id] = emptyStats(p.stack)
     const s = { ...updatedStats[p.id], stackHistory: [...updatedStats[p.id].stackHistory] }
-    if (p.isActive) s.handsPlayed++
+    s.handsPlayed++
 
     const myActions = state.log.filter(e => e.playerId === p.id)
     const voluntaryActions = myActions.filter(e =>
@@ -518,73 +542,67 @@ export function rotateBlinds(state: GameState): GameState {
       }
     }
 
+    if (voluntaryActions.some(a => a.action === 'raise' && a.phase === 'preflop')) {
+      s.preflopRaiseHands = (s.preflopRaiseHands ?? 0) + 1
+    }
+
     // VPIP: did they voluntarily put money in (call or raise, not just blinds)?
     if (voluntaryActions.some(a => a.action === 'call' || a.action === 'raise')) {
       s.vpipHands++
     }
 
-    // Showdown: reached showdown without folding?
-    const wentToShowdown = p.isActive && !p.folded && state.phase === 'showdown'
+    const winAmount = (state.winners ?? [])
+      .filter(w => w.playerId === p.id)
+      .reduce((sum, w) => sum + w.amount, 0)
+    const chipChange = winAmount - p.totalBet
+
+    if (winAmount > 0) s.wins++
+    const wentToShowdown = contested && !p.folded
     if (wentToShowdown) {
       s.showdowns++
+      if (winAmount > 0) s.showdownWins = (s.showdownWins ?? 0) + 1
     }
 
-    // ── Win/loss tracking + streaks ──
-    const isWinner = state.winners?.some(w => w.playerId === p.id) ?? false
-    if (isWinner) {
-      s.wins++
-      // Streak: extend win streak or start new one
-      s.currentStreak = s.currentStreak > 0 ? s.currentStreak + 1 : 1
-      if (s.currentStreak > s.longestWinStreak) s.longestWinStreak = s.currentStreak
-    } else if (p.isActive) {
-      // Lost or folded this hand
-      s.currentStreak = s.currentStreak < 0 ? s.currentStreak - 1 : -1
-      if (Math.abs(s.currentStreak) > s.longestLoseStreak) s.longestLoseStreak = Math.abs(s.currentStreak)
+    // Streaks track real money. Folding, or losing only a blind, is not a loss.
+    if (chipChange > 0) {
+      s.currentStreak = Math.max(0, s.currentStreak) + 1
+      s.longestWinStreak = Math.max(s.longestWinStreak, s.currentStreak)
+    } else if (chipChange < -state.bigBlind) {
+      s.currentStreak = Math.min(0, s.currentStreak) - 1
+      s.longestLoseStreak = Math.max(s.longestLoseStreak, -s.currentStreak)
     }
 
     // ── Stack snapshot (round-by-round money record) ──
-    if (p.isActive) {
-      const winAmount = (state.winners ?? [])
-        .filter(w => w.playerId === p.id)
-        .reduce((sum, w) => sum + w.amount, 0)
-      const chipChange = winAmount - p.totalBet
-
-      // Stack BEFORE this hand = current stack - chipChange (reverse-engineer)
-      const stackBefore = p.stack - chipChange
-      s.stackHistory.push({
-        roundNumber: state.roundNumber,
-        stackBefore,
-        stackAfter: p.stack,
-        chipChange,
-      })
-
-      // Biggest win / biggest loss
-      if (chipChange > s.biggestWin) s.biggestWin = chipChange
-      if (chipChange < s.biggestLoss) s.biggestLoss = chipChange
-    }
+    s.stackHistory.push({
+      roundNumber: state.roundNumber,
+      stackBefore: p.stack - chipChange,
+      stackAfter: p.stack,
+      chipChange,
+    })
+    if (chipChange > s.biggestWin) s.biggestWin = chipChange
+    if (chipChange < s.biggestLoss) s.biggestLoss = chipChange
 
     // ── Bluff detection from showdown data ──
-    if (wentToShowdown && p.cards.length === 2 && state.communityCards.length >= 3) {
-      const hadRaise = voluntaryActions.some(a => a.action === 'raise')
-      if (hadRaise) {
-        s.bluffAttempts++
-        // Bluff = raised aggressively but showed weak hand (pair or worse, rank >= 9)
-        const best = getBestHand(p.cards, state.communityCards)
-        if (best.rank >= 9) s.bluffsDetected++
-      }
+    // Judged on the hand they held when they last raised after the flop
+    const lastRaise = voluntaryActions.filter(e => e.action === 'raise' && e.phase !== 'preflop').at(-1)
+    if (wentToShowdown && lastRaise && state.communityCards.length === 5) {
+      const seen = lastRaise.phase === 'flop' ? 3 : lastRaise.phase === 'turn' ? 4 : 5
+      const { tier } = classifyMade(p.cards, state.communityCards.slice(0, seen))
+      s.bluffAttempts++
+      if (tier === 'air' || tier === 'weak') s.bluffsDetected++
     }
 
-    // Fold-to-raise tracking: scan log for raise → this player's next action
-    for (let i = 0; i < state.log.length; i++) {
-      const entry = state.log[i]
-      if (entry.action === 'raise' && entry.playerId !== p.id) {
-        // Find this player's next action after the raise
-        const nextAction = state.log.slice(i + 1).find(e => e.playerId === p.id)
-        if (nextAction) {
-          s.facedRaise++
-          if (nextAction.action === 'fold') s.foldToRaise++
-        }
+    // Fold-to-raise: one count per decision made while facing someone's raise
+    let facing = false
+    let phase = ''
+    for (const e of state.log) {
+      if (e.phase !== phase) { phase = e.phase; facing = false }
+      if (e.playerId !== p.id) { if (e.action === 'raise') facing = true; continue }
+      if (facing) {
+        s.facedRaise++
+        if (e.action === 'fold') s.foldToRaise++
       }
+      facing = false
     }
 
     updatedStats[p.id] = s
@@ -593,10 +611,10 @@ export function rotateBlinds(state: GameState): GameState {
   // ── Archive this hand into handHistory before clearing ──
   const playerActions: HandSummary['playerActions'] = {}
   for (const p of state.players) {
-    if (!p.isActive) continue
+    if (p.cards.length === 0) continue
     const myEntries = state.log
       .filter(e => e.playerId === p.id && e.action !== 'post_sb' && e.action !== 'post_bb')
-    const wentToShowdown = !p.folded && state.phase === 'showdown'
+    const wentToShowdown = contested && !p.folded
 
     // Calculate net chip change for this hand
     const winAmount = (state.winners ?? [])
@@ -617,7 +635,7 @@ export function rotateBlinds(state: GameState): GameState {
     }
 
     playerActions[p.id] = {
-      actions: myEntries.map(e => ({ action: e.action, amount: e.amount, phase: e.phase })),
+      actions: myEntries.map(e => ({ action: e.action, amount: e.amount, total: e.total, phase: e.phase })),
       finalBet: p.totalBet,
       folded: p.folded,
       wentToShowdown,
@@ -636,6 +654,40 @@ export function rotateBlinds(state: GameState): GameState {
     playerActions,
   }
 
+  return {
+    ...state,
+    handHistory: [...state.handHistory, handSummary],
+    playerStats: updatedStats,
+  }
+}
+
+// ─── Blind rotation ───────────────────────────────────────────────────────────
+
+export function rotateBlinds(state: GameState): GameState {
+  const len = state.players.length
+
+  const nextActive = (from: number) => {
+    for (let i = 1; i <= len; i++) {
+      const idx = (from + i) % len
+      if (state.players[idx].isActive) return idx
+    }
+    return from
+  }
+
+  // 3+ active: SB = left of dealer, BB = left of SB
+  let dealerIdx     = nextActive(state.dealerIdx)
+  let smallBlindIdx = nextActive(dealerIdx)
+  let bigBlindIdx   = nextActive(smallBlindIdx)
+
+  // Heads-up the dealer is the small blind. Move the big blind first, so nobody
+  // posts it twice in a row when a third player has just busted.
+  if (state.players.filter(p => p.isActive).length === 2) {
+    bigBlindIdx = nextActive(state.bigBlindIdx)
+    dealerIdx = smallBlindIdx = nextActive(bigBlindIdx)
+  }
+
+  const archived = archiveHand(state)
+
   const players = state.players.map(p => ({
     ...p,
     bet:      0,
@@ -646,7 +698,8 @@ export function rotateBlinds(state: GameState): GameState {
   }))
 
   return {
-    ...state,
+    ...archived,
+    phase:          'waiting',
     players,
     deck:           shuffleDeck(createDeck()),
     communityCards: [],
@@ -660,8 +713,6 @@ export function rotateBlinds(state: GameState): GameState {
     roundNumber:    state.roundNumber + 1,
     winners:        undefined,
     log:            [],
-    handHistory:    [...state.handHistory, handSummary],
-    playerStats:    updatedStats,
     lastActionAt:   Date.now(),
   }
 }
@@ -672,6 +723,7 @@ export function buildClientState(
   state: GameState,
   requestingPlayerId: string
 ): ClientGameState {
+  const contested = state.players.filter(p => p.cards.length > 0 && !p.folded).length > 1
   const players: ClientPlayer[] = state.players.map(p => {
     const { cards, ...rest } = p
     // Watch mode: spectator sees ALL cards (AIs can't see this — their prompts
@@ -683,8 +735,9 @@ export function buildClientState(
     if (p.id === requestingPlayerId) {
       return { ...rest, cards }
     }
-    // At showdown, reveal only non-folded players (folded = mucked, hidden per poker rules)
-    if (state.phase === 'showdown' && !p.folded) {
+    // Reveal hands only at a real showdown: folded hands are mucked, and a pot
+    // won because everyone folded is won without showing
+    if (state.phase === 'showdown' && contested && !p.folded) {
       return { ...rest, cards }
     }
     return { ...rest, cards: p.cards.map(() => '??') as '??'[] }
@@ -692,12 +745,9 @@ export function buildClientState(
 
   // Strip server-only fields: deck (cards), handHistory (past showdown cards),
   // playerStats (bluff detection, behavioral analysis — AI-only data)
-  const {
-    deck: _deck,
-    players: _players,
-    handHistory: _handHistory,
-    playerStats: _playerStats,
-    ...rest
-  } = state
+  const rest: Partial<GameState> = { ...state }
+  delete rest.deck
+  delete rest.handHistory
+  delete rest.playerStats
   return { ...rest, players } as ClientGameState
 }

@@ -67,9 +67,11 @@ The system is a single custom server that fuses Next.js and Socket.io on one por
 
 **Provider abstraction.** Six providers speak three wire protocols (Anthropic, Google, OpenAI-compatible). Any OpenAI-compatible endpoint works — including routing any seat through OpenRouter with a single key, or plugging in fully custom endpoints (up to ten, with an active-selection switch). Adding a new OpenAI-compatible provider is one catalog entry, zero new adapter code.
 
-**Resilient orchestration.** Every LLM call runs inside a timeout race with validated JSON parsing and a safe fallback action — a slow or misbehaving model can never freeze the table. AI turns are strictly sequential, decisions are validated against the actual game rules before they're applied, and per-user rate limiting is proxy-aware behind the reverse proxy.
+**Resilient orchestration.** Every LLM call runs inside a timeout race with validated JSON parsing and a fallback action chosen from the hand's real equity — a slow or misbehaving model can never freeze the table. AI turns are strictly sequential, decisions are validated against the actual game rules before they're applied, and per-user rate limiting is proxy-aware behind the reverse proxy.
 
-**AI memory.** Models keep notes on opponents between games — persistent player profiles, per-opponent reads, and global insights stored in Postgres. Play against Claude twice and it remembers how you played the first time.
+**AI memory.** Three layers. Within a hand, a model sees its own earlier reasoning and plan. Within a game, it keeps reads on each opponent, lessons about the table, and its own mistakes: repeats strengthen a note, contradictions weaken it. Between games, the best notes are saved to Postgres, tagged with who they are about, and shown again only when that player is seated. Memory is scoped to one user and one model, and never leaves that scope.
+
+**Decision context.** Before each decision the server computes the facts a model is bad at: equity against likely ranges by simulation (side pots included), the exact price of a call, outs, how the hand ranks on this board, and legal raise sizes. The model spends its reasoning on opponents instead of arithmetic.
 
 **Security posture.** Session-gated APIs with CSRF origin checks, SSRF-guarded user-supplied endpoints, strict input whitelisting, hole cards masked server-side so a client can never see another player's hand, and email verification via transactional HTTPS API.
 

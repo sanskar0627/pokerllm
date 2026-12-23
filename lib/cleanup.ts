@@ -1,46 +1,45 @@
 import { prisma } from '@/lib/db'
 
 /**
- * Deletes unverified users whose verification tokens have expired.
- * Called directly from server.ts setInterval — no HTTP self-call needed.
+ * Deletes abandoned sign-ups: password accounts whose verification link expired
+ * unused. Called directly from server.ts setInterval — no HTTP self-call needed.
+ *
+ * An account with a linked login (Google) or without a password is never an
+ * abandoned sign-up, even if emailVerified is empty, and must survive this.
  */
 export async function cleanupUnverifiedUsers() {
   const now = new Date()
 
-  // Find all expired verification tokens
   const expiredTokens = await prisma.verificationToken.findMany({
-    where: {
-      expires: { lt: now },
-    },
+    where: { expires: { lt: now } },
   })
 
   let deletedUsers = 0
   let deletedTokens = 0
 
   for (const token of expiredTokens) {
-    // Find the user by email (identifier)
-    const user = await prisma.user.findUnique({
-      where: { email: token.identifier },
+    // A newer link may still be waiting in their inbox
+    const liveToken = await prisma.verificationToken.findFirst({
+      where: { identifier: token.identifier, expires: { gte: now } },
     })
 
-    // Delete user only if they exist AND are still unverified
-    if (user && !user.emailVerified) {
-      await prisma.user.delete({
-        where: { id: user.id },
+    if (!liveToken) {
+      // Conditions are part of the delete, so verifying at this moment is safe
+      const { count } = await prisma.user.deleteMany({
+        where: {
+          email: token.identifier,
+          emailVerified: null,
+          passwordHash: { not: null },
+          accounts: { none: {} },
+        },
       })
-      deletedUsers++
+      deletedUsers += count
     }
 
-    // Always clean up the expired token
-    await prisma.verificationToken.delete({
-      where: {
-        identifier_token: {
-          identifier: token.identifier,
-          token: token.token,
-        },
-      },
+    const { count } = await prisma.verificationToken.deleteMany({
+      where: { token: token.token },
     })
-    deletedTokens++
+    deletedTokens += count
   }
 
   const message = `Cleanup complete: ${deletedUsers} unverified user(s) removed, ${deletedTokens} expired token(s) deleted.`

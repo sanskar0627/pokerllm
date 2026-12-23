@@ -12,6 +12,7 @@ interface ProfileStats {
   wins: number
   losses: number
   abandoned: number
+  watched: number
   winRate: number
   totalRounds: number
   currentStreak: number
@@ -204,6 +205,9 @@ function ResultBadge({ result }: { result: string | null }) {
   if (result === 'loss') {
     return <span className="font-pixel text-[5px] sm:text-[7px] text-red-400 bg-red-500/15 border border-red-400/30 px-1.5 sm:px-2 py-0.5 rounded-md tracking-wider shrink-0">LOSS</span>
   }
+  if (result === 'watched') {
+    return <span className="font-pixel text-[5px] sm:text-[7px] text-cyan-300 bg-cyan-500/15 border border-cyan-400/30 px-1.5 sm:px-2 py-0.5 rounded-md tracking-wider shrink-0">WATCHED</span>
+  }
   return <span className="font-pixel text-[5px] sm:text-[7px] text-yellow-400 bg-yellow-500/15 border border-yellow-400/30 px-1.5 sm:px-2 py-0.5 rounded-md tracking-wider shrink-0">LEFT</span>
 }
 
@@ -275,7 +279,7 @@ export default function ProfilePage() {
   if (status === 'loading' || loading) {
     return (
       <main className="relative min-h-screen min-h-[100dvh] overflow-hidden">
-        <img src="/images/table-room-bg.png" alt="" className="absolute inset-0 w-full h-full object-cover" />
+        <img src="/images/table-room-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
         <div className="absolute inset-0 bg-black/60" />
         <div className="relative z-10 min-h-screen flex items-center justify-center">
           <div className="text-center space-y-5">
@@ -291,7 +295,7 @@ export default function ProfilePage() {
   if (!profileData || error) {
     return (
       <main className="relative min-h-screen min-h-[100dvh] overflow-hidden">
-        <img src="/images/table-room-bg.png" alt="" className="absolute inset-0 w-full h-full object-cover" />
+        <img src="/images/table-room-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
         <div className="absolute inset-0 bg-black/60" />
         <div className="relative z-10 min-h-screen flex items-center justify-center px-4">
           <div className="text-center space-y-4">
@@ -319,7 +323,7 @@ export default function ProfilePage() {
   return (
     <main className="relative min-h-screen min-h-[100dvh] overflow-hidden">
       {/* Background */}
-      <img src="/images/table-room-bg.png" alt="" className="absolute inset-0 w-full h-full object-cover" />
+      <img src="/images/table-room-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
       <div className="absolute inset-0 bg-black/55" />
 
       <div className="relative z-10 min-h-screen py-2.5 sm:py-6">
@@ -327,7 +331,7 @@ export default function ProfilePage() {
 
           {/* ── Top Bar ─────────────────────────────────────────────────── */}
           <div className="relative mb-3 sm:mb-6 overflow-hidden rounded-lg sm:rounded-xl border border-[#FFD700]/20 sm:border-2 shadow-[0_4px_24px_rgba(0,0,0,0.5)]">
-            <img src="/images/topbar-bg.png" alt="" className="absolute inset-0 w-full h-full object-cover" />
+            <img src="/images/topbar-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
             <div className="absolute inset-0 bg-black/40" />
             <div className="relative z-10 flex items-center justify-between px-2.5 sm:px-5 py-1.5 sm:py-3">
               <Link
@@ -395,7 +399,7 @@ export default function ProfilePage() {
                   icon={<IconController className="w-4 h-4 sm:w-5 sm:h-5 text-[#FFD700]/60" />}
                   label="Games"
                   value={stats.totalGames}
-                  sub={`${stats.totalRounds} rounds`}
+                  sub={`${stats.totalRounds} rounds${stats.watched > 0 ? ` · ${stats.watched} watched` : ''}`}
                 />
                 <StatCard
                   icon={<IconTrophy className="w-4 h-4 sm:w-5 sm:h-5 text-[#FFD700]/60" />}

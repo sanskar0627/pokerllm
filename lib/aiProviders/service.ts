@@ -99,6 +99,10 @@ export async function upsertConfig(userId: string, input: UpsertInput): Promise<
   }
 
   const keyChanged = Boolean(input.apiKey)
+  // "invalid" may have been about the old model or endpoint, so don't carry it over
+  const retest = keyChanged || (existing?.status === 'invalid' && (
+    existing.model !== input.model || existing.baseUrl !== (input.baseUrl ?? null)
+  ))
   const row = await table().upsert({
     where: { userId_provider_slot: { userId, provider: input.provider, slot } },
     create: {
@@ -123,8 +127,8 @@ export async function upsertConfig(userId: string, input: UpsertInput): Promise<
       model: input.model,
       baseUrl: input.baseUrl ?? null,
       customName: input.customName ?? null,
-      // A new key invalidates previous validation; a model-only change keeps it.
-      ...(keyChanged ? { status: 'unverified', lastError: null, lastValidatedAt: null } : {}),
+      // A new key resets previous validation; a model-only change keeps a valid one.
+      ...(retest ? { status: 'unverified', lastError: null, lastValidatedAt: null } : {}),
     },
   })
 
@@ -157,15 +161,18 @@ export async function setValidationResult(
   ok: boolean,
   message: string,
   slot = 0,
+  transient = false,
 ): Promise<ProviderConfigDTO> {
   const row = await table().update({
     where: { userId_provider_slot: { userId, provider, slot } },
     data: {
-      status: ok ? 'valid' : 'invalid',
+      // An outage must not lock out a key that may be fine
+      status: ok ? 'valid' : transient ? 'unverified' : 'invalid',
       lastValidatedAt: new Date(),
       lastError: ok ? null : message,
     },
   })
+  invalidateRuntimeCache(userId, provider)   // games must see the new status at once
   return toDTO(row)
 }
 
@@ -199,8 +206,10 @@ export interface ProviderRuntime {
 
 const RUNTIME_TTL_MS = 60_000
 const runtimeCache = new Map<string, { value: ProviderRuntime | null; expires: number }>()
+let cacheGeneration = 0   // bumped on invalidation so an in-flight lookup can't store a stale row
 
 function invalidateRuntimeCache(userId: string, provider: string): void {
+  cacheGeneration++
   runtimeCache.delete(`${userId}:${provider}`)
 }
 
@@ -220,6 +229,7 @@ export async function resolveProviderRuntime(
   const hit = runtimeCache.get(cacheKey)
   if (hit && hit.expires > Date.now()) return hit.value
 
+  const generation = cacheGeneration
   let value: ProviderRuntime | null = null
   try {
     // custom: the game seat uses whichever endpoint is marked active
@@ -236,9 +246,11 @@ export async function resolveProviderRuntime(
   } catch (err) {
     // Never log key material — only the failure class.
     console.error(`[aiProviders] credential resolution failed for provider=${provider}: ${err instanceof Error ? err.name : 'unknown'}`)
-    value = null
+    return null   // not cached: the next attempt may well succeed
   }
 
-  runtimeCache.set(cacheKey, { value, expires: Date.now() + RUNTIME_TTL_MS })
+  if (generation === cacheGeneration) {
+    runtimeCache.set(cacheKey, { value, expires: Date.now() + RUNTIME_TTL_MS })
+  }
   return value
 }

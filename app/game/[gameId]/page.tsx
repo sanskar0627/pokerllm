@@ -97,7 +97,7 @@ export default function GamePage({ params }: Props) {
         <AssetPreloader />
         {/* Table room background */}
         <img
-          src="/images/table-room-bg.png"
+          src="/images/table-room-bg.webp"
           alt=""
           fetchPriority="high"
           className="absolute inset-0 w-full h-full object-cover"
@@ -126,18 +126,19 @@ export default function GamePage({ params }: Props) {
       <AssetPreloader />
       {/* Table room background */}
       <img
-        src="/images/table-room-bg.png"
+        src="/images/table-room-bg.webp"
         alt=""
         fetchPriority="high"
         className="absolute inset-0 w-full h-full object-cover"
       />
       <div className="absolute inset-0 bg-black/35" />
 
-      <div className="relative z-10 min-h-screen min-h-[100dvh] py-2 sm:py-6 animate-scene-in">
+      {/* Result popups live in here: lift it over the chat while one is open */}
+      <div className={`relative ${winners || gameState.phase === 'ended' ? 'z-40' : 'z-10'} min-h-screen min-h-[100dvh] py-2 sm:py-6 animate-scene-in`}>
         <div className={`max-w-7xl mx-auto px-2 sm:px-4 lg:px-8`}>
           {/* Top bar — Golden-Flop style */}
           <div className="relative mb-2 sm:mb-5 overflow-hidden rounded-lg sm:rounded-xl border border-[#FFD700]/20 sm:border-2 shadow-[0_4px_24px_rgba(0,0,0,0.5)]">
-            <img src="/images/topbar-bg.png" alt="" className="absolute inset-0 w-full h-full object-cover" />
+            <img src="/images/topbar-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
             <div className="absolute inset-0 bg-black/40" />
             <div className="relative z-10 flex items-center justify-between px-2.5 sm:px-5 py-1.5 sm:py-3">
               {/* Left: Room ID + status */}

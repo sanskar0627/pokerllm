@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import { PROVIDER_LIST, type ProviderId, type ProviderInfo, type ProviderConfigDTO } from '@/lib/aiProviders/catalog'
-import { ModelLogo } from '@/components/lobby/LLMSelector'
+import { ModelLogo } from '@/components/lobby/ModelLogo'
 
 /* ─────────────────────────────────────────────────────────────────────────────
    AI Provider Settings — BYOK management.
@@ -113,8 +113,10 @@ function ProviderCard({
       method: 'PUT',
       body: JSON.stringify({
         provider: info.id,
+        // Keep the route set in the lobby: dropping it would send an OpenRouter key elsewhere
+        via: cfg?.via,
         apiKey: s.apiKey.trim() || undefined,
-        model,
+        model: cfg?.via === 'openrouter' ? info.models.find(m => m.id === model)?.orId ?? model : model,
         baseUrl: info.allowsBaseUrl ? (s.baseUrl.trim() || undefined) : undefined,
         customName: info.isCustom ? (s.customName.trim() || undefined) : undefined,
       }),
@@ -406,7 +408,7 @@ export default function AiSettingsPage() {
 
   return (
     <main className="relative min-h-screen min-h-[100dvh] overflow-hidden">
-      <img src="/images/table-room-bg.png" alt="" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" />
+      <img src="/images/table-room-bg.webp" alt="" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" />
       <div className="absolute inset-0 bg-black/60" />
 
       <div className="relative z-10 min-h-screen py-2.5 sm:py-6">
@@ -414,7 +416,7 @@ export default function AiSettingsPage() {
 
           {/* Top bar — same chrome as profile */}
           <div className="relative mb-3 sm:mb-6 overflow-hidden rounded-lg sm:rounded-xl border border-[#FFD700]/20 sm:border-2 shadow-[0_4px_24px_rgba(0,0,0,0.5)]">
-            <img src="/images/topbar-bg.png" alt="" className="absolute inset-0 w-full h-full object-cover" />
+            <img src="/images/topbar-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
             <div className="absolute inset-0 bg-black/40" />
             <div className="relative z-10 flex items-center justify-between px-2.5 sm:px-5 py-1.5 sm:py-3">
               <Link

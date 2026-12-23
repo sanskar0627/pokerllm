@@ -148,16 +148,10 @@ function VerifyPageContent() {
   return (
     <main className="relative w-full min-h-screen overflow-hidden bg-[#080510] flex items-center justify-center">
       {/* Background images */}
-      <img
-        src="/images/home-bg-mobile.png"
-        alt=""
-        className="absolute inset-0 w-full h-full object-cover lg:hidden"
-      />
-      <img
-        src="/images/home-bg-desktop.png"
-        alt=""
-        className="absolute inset-0 w-full h-full object-cover hidden lg:block"
-      />
+      <picture>
+        <source media="(min-width: 1024px)" srcSet="/images/home-bg-desktop.webp" />
+        <img src="/images/home-bg-mobile.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
+      </picture>
       <div className="absolute inset-0 bg-black/55" />
 
       {/* Ambient glow */}
@@ -585,8 +579,10 @@ export default function VerifyPage() {
   return (
     <Suspense fallback={
       <main className="relative w-full min-h-screen overflow-hidden bg-[#080510] flex items-center justify-center">
-        <img src="/images/home-bg-mobile.png" alt="" className="absolute inset-0 w-full h-full object-cover lg:hidden" />
-        <img src="/images/home-bg-desktop.png" alt="" className="absolute inset-0 w-full h-full object-cover hidden lg:block" />
+        <picture>
+        <source media="(min-width: 1024px)" srcSet="/images/home-bg-desktop.webp" />
+        <img src="/images/home-bg-mobile.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
+      </picture>
         <div className="absolute inset-0 bg-black/55" />
         <div className="relative z-10 flex items-center justify-center">
           <div className="w-10 h-10 border-2 border-[#FFD700]/20 border-t-[#FFD700]/70 rounded-full animate-spin" />

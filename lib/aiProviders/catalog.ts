@@ -25,7 +25,7 @@ export interface ModelInfo {
   id:          string
   label:       string
   description: string
-  orId?:       string   // this model's id on OpenRouter (when routed via OpenRouter)
+  orId?:       string   // this model's id on OpenRouter (must exist there exactly; omit if it has none)
 }
 
 /** How a config's key routes: the provider's official API, or OpenRouter. */
@@ -56,13 +56,12 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     accent: '#D97757', keyHint: 'sk-ant-...', docsUrl: 'https://console.anthropic.com/settings/keys',
     requiresKey: true, allowsBaseUrl: false, playable: true,
     models: [
-      { id: 'claude-fable-5',     label: 'Claude Fable 5',    description: 'Most capable Claude — next-gen intelligence', orId: 'anthropic/claude-fable-5' },
-      { id: 'claude-opus-4-8',    label: 'Claude Opus 4.8',   description: 'Complex agentic coding, 1M context', orId: 'anthropic/claude-opus-4-8' },
-      { id: 'claude-sonnet-5',    label: 'Claude Sonnet 5',   description: 'Best speed + intelligence balance', orId: 'anthropic/claude-sonnet-5' },
-      { id: 'claude-opus-4-7',    label: 'Claude Opus 4.7',   description: 'Previous Opus flagship', orId: 'anthropic/claude-opus-4-7' },
-      { id: 'claude-haiku-4-5',   label: 'Claude Haiku 4.5',  description: 'Fastest — great for quick games', orId: 'anthropic/claude-haiku-4.5' },
-      { id: 'claude-sonnet-4-6',  label: 'Claude Sonnet 4.6', description: 'Previous Sonnet generation', orId: 'anthropic/claude-sonnet-4.6' },
-      { id: 'claude-opus-4-6',    label: 'Claude Opus 4.6',   description: 'Legacy Opus, still solid', orId: 'anthropic/claude-opus-4.6' },
+      { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', description: 'Speed and intelligence balance', orId: 'anthropic/claude-sonnet-5.6' },
+      { id: 'claude-opus-5-6',   label: 'Claude Opus 5.6',   description: 'Newest Opus, stronger and pricier', orId: 'anthropic/claude-opus-5.6' },
+      { id: 'claude-fable-5-2',  label: 'Claude Fable 5.2',  description: 'Highest priced Claude tier here', orId: 'anthropic/claude-fable-5.2' },
+      { id: 'claude-haiku-5-5',  label: 'Claude Haiku 5.5',  description: 'Small, fast and cheap', orId: 'anthropic/claude-haiku-5.5' },
+      { id: 'claude-opus-4-8',   label: 'Claude Opus 4.8',   description: 'Older Opus', orId: 'anthropic/claude-opus-4.8' },
+      { id: 'claude-haiku-4-5',  label: 'Claude Haiku 4.5',  description: 'Older Haiku', orId: 'anthropic/claude-haiku-4.5' },
     ],
   },
   chatgpt: {
@@ -70,13 +69,16 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     accent: '#10A37F', keyHint: 'sk-...', docsUrl: 'https://platform.openai.com/api-keys',
     requiresKey: true, allowsBaseUrl: false, playable: true,
     models: [
-      { id: 'gpt-5.6',      label: 'GPT-5.6 Sol',  description: 'Newest frontier flagship', orId: 'openai/gpt-5.6' },
-      { id: 'gpt-5.6-terra',label: 'GPT-5.6 Terra', description: 'Intelligence + cost balance', orId: 'openai/gpt-5.6-terra' },
-      { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna', description: 'Efficient high-volume model', orId: 'openai/gpt-5.6-luna' },
-      { id: 'gpt-5.5',      label: 'GPT-5.5',      description: 'Previous frontier release', orId: 'openai/gpt-5.5' },
-      { id: 'gpt-5.3-codex',label: 'GPT-5.3 Codex', description: 'Best-in-class code generation', orId: 'openai/gpt-5.3-codex' },
-      { id: 'gpt-5.2',      label: 'GPT-5.2',      description: 'Stable and reliable', orId: 'openai/gpt-5.2' },
-      { id: 'gpt-5',        label: 'GPT-5',        description: 'Original GPT-5 flagship', orId: 'openai/gpt-5' },
+      { id: 'gpt-6.2-sol',   label: 'GPT-6.2 Sol',   description: 'Efficient all-rounder', orId: 'openai/gpt-6.2-sol' },
+      { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', description: 'Top tier, most expensive', orId: 'openai/gpt-6.3-astra' },
+      { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', description: 'Cheaper than Sol', orId: 'openai/gpt-6.1-terra' },
+      { id: 'gpt-6-luna',    label: 'GPT-6 Luna',    description: 'Fast and cheapest', orId: 'openai/gpt-6-luna' },
+      { id: 'gpt-5.6-sol',   label: 'GPT-5.6 Sol',   description: 'Previous generation Sol', orId: 'openai/gpt-5.6-sol' },
+      { id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra', description: 'Previous generation Terra', orId: 'openai/gpt-5.6-terra' },
+      { id: 'gpt-5.6-luna',  label: 'GPT-5.6 Luna',  description: 'Previous generation Luna', orId: 'openai/gpt-5.6-luna' },
+      { id: 'gpt-5.5',       label: 'GPT-5.5',       description: 'Older release', orId: 'openai/gpt-5.5' },
+      { id: 'gpt-5.2',       label: 'GPT-5.2',       description: 'Older release', orId: 'openai/gpt-5.2' },
+      { id: 'gpt-5',         label: 'GPT-5',         description: 'Original GPT-5', orId: 'openai/gpt-5' },
     ],
   },
   grok: {
@@ -85,11 +87,10 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     baseUrl: 'https://api.x.ai/v1',
     requiresKey: true, allowsBaseUrl: false, playable: true,
     models: [
-      { id: 'grok-4.5',        label: 'Grok 4.5',        description: 'Current flagship — coding + knowledge', orId: 'x-ai/grok-4.5' },
-      { id: 'grok-4.5-latest', label: 'Grok 4.5 latest', description: 'Auto-tracks newest 4.5 release', orId: 'x-ai/grok-4.5' },
-      { id: 'grok-420-reasoning', label: 'Grok 420 Reasoning', description: 'Deep reasoning, 256K context', orId: 'x-ai/grok-420-reasoning' },
-      { id: 'grok-4.3',        label: 'Grok 4.3',        description: 'Previous flagship, fast + reliable', orId: 'x-ai/grok-4.3' },
-      { id: 'grok-build-0.1',  label: 'Grok Build 0.1',  description: 'Fast agentic coding, 100+ tok/s', orId: 'x-ai/grok-build-0.1' },
+      { id: 'grok-4.7', label: 'Grok 4.7', description: 'Current flagship', orId: 'x-ai/grok-4.7' },
+      { id: 'grok-4.6', label: 'Grok 4.6', description: 'Previous flagship', orId: 'x-ai/grok-4.6' },
+      { id: 'grok-4.5', label: 'Grok 4.5', description: 'Older release', orId: 'x-ai/grok-4.5' },
+      { id: 'grok-4.3', label: 'Grok 4.3', description: 'Older and cheaper', orId: 'x-ai/grok-4.3' },
     ],
   },
   gemini: {
@@ -97,12 +98,13 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     accent: '#8B6CFF', keyHint: 'AIza...', docsUrl: 'https://aistudio.google.com/apikey',
     requiresKey: true, allowsBaseUrl: false, playable: true,
     models: [
-      { id: 'gemini-3.5-flash',      label: 'Gemini 3.5 Flash',      description: 'Most intelligent — agentic flagship', orId: 'google/gemini-3.5-flash' },
-      { id: 'gemini-3.1-pro',        label: 'Gemini 3.1 Pro',        description: 'Reasoning-first, 1M context', orId: 'google/gemini-3.1-pro' },
-      { id: 'gemini-3.1-flash',      label: 'Gemini 3.1 Flash',      description: 'Most cost-efficient, high volume', orId: 'google/gemini-3.1-flash' },
-      { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', description: 'Frontier quality at low cost', orId: 'google/gemini-3.1-flash-lite' },
-      { id: 'gemini-2.5-flash',      label: 'Gemini 2.5 Flash',      description: 'Reliable price-performance', orId: 'google/gemini-2.5-flash' },
-      { id: 'gemini-2.5-pro',        label: 'Gemini 2.5 Pro',        description: 'Previous-gen deep reasoning', orId: 'google/gemini-2.5-pro' },
+      { id: 'gemini-3.8-flash',       label: 'Gemini 3.8 Flash',      description: 'Most intelligent Flash', orId: 'google/gemini-3.8-flash' },
+      { id: 'gemini-4-argon',         label: 'Gemini 4 Argon',        description: 'Flagship reasoning, pricier', orId: 'google/gemini-4-argon' },
+      { id: 'gemini-3.6-flash',       label: 'Gemini 3.6 Flash',      description: 'Older Flash', orId: 'google/gemini-3.6-flash' },
+      { id: 'gemini-3.5-flash-lite',  label: 'Gemini 3.5 Flash-Lite', description: 'Low cost', orId: 'google/gemini-3.5-flash-lite' },
+      { id: 'gemini-3.1-flash-lite',  label: 'Gemini 3.1 Flash-Lite', description: 'Low cost, older', orId: 'google/gemini-3.1-flash-lite' },
+      { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro',        description: 'Reasoning model, preview', orId: 'google/gemini-3.1-pro-preview' },
+      { id: 'gemini-2.5-flash',       label: 'Gemini 2.5 Flash',      description: 'Oldest here, official API only' },
     ],
   },
   deepseek: {
@@ -111,10 +113,9 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     baseUrl: 'https://api.deepseek.com',
     requiresKey: true, allowsBaseUrl: false, playable: true,
     models: [
-      { id: 'deepseek-v4-pro',   label: 'DeepSeek V4 Pro',   description: 'Flagship — deep reasoning, 1M context', orId: 'deepseek/deepseek-v4-pro' },
+      { id: 'deepseek-flash',    label: 'DeepSeek Flash',    description: 'Current Flash, V4.1 family', orId: 'deepseek/deepseek-v4.1-flash' },
+      { id: 'deepseek-v4-pro',   label: 'DeepSeek V4 Pro',   description: 'Largest model, deep reasoning', orId: 'deepseek/deepseek-v4-pro' },
       { id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash', description: 'Fast and cost-efficient', orId: 'deepseek/deepseek-v4-flash' },
-      { id: 'deepseek-chat',     label: 'DeepSeek Chat',     description: 'Legacy alias — retires July 2026', orId: 'deepseek/deepseek-chat' },
-      { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner', description: 'Legacy thinking alias — retires July 2026', orId: 'deepseek/deepseek-r1' },
     ],
   },
   groq: {
@@ -122,14 +123,12 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     accent: '#F55036', keyHint: 'gsk_...', docsUrl: 'https://console.groq.com/keys',
     baseUrl: 'https://api.groq.com/openai/v1',
     requiresKey: true, allowsBaseUrl: false, playable: true,
-    // IDs verified against console.groq.com/docs/models (Jul 2026)
     models: [
-      { id: 'openai/gpt-oss-120b',                    label: 'GPT-OSS 120B',   description: 'Open OpenAI flagship — big and fast', orId: 'openai/gpt-oss-120b' },
-      { id: 'openai/gpt-oss-20b',                     label: 'GPT-OSS 20B',    description: 'Fastest — 1000 tok/s', orId: 'openai/gpt-oss-20b' },
-      { id: 'llama-3.3-70b-versatile',                label: 'Llama 3.3 70B',  description: 'Production Meta workhorse', orId: 'meta-llama/llama-3.3-70b-instruct' },
-      { id: 'llama-3.1-8b-instant',                   label: 'Llama 3.1 8B',   description: 'Cheapest, instant', orId: 'meta-llama/llama-3.1-8b-instruct' },
-      { id: 'qwen/qwen3-32b',                         label: 'Qwen3 32B',      description: 'Strong open-weight reasoner', orId: 'qwen/qwen3-32b' },
-      { id: 'meta-llama/llama-4-scout-17b-16e-instruct', label: 'Llama 4 Scout', description: 'Meta latest open model (preview)', orId: 'meta-llama/llama-4-scout-17b-16e-instruct' },
+      { id: 'openai/gpt-oss-120b',     label: 'GPT-OSS 120B',  description: 'Large open OpenAI model', orId: 'openai/gpt-oss-120b' },
+      { id: 'openai/gpt-oss-20b',      label: 'GPT-OSS 20B',   description: 'Smaller and faster', orId: 'openai/gpt-oss-20b' },
+      { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', description: 'Meta open model', orId: 'meta-llama/llama-3.3-70b-instruct' },
+      { id: 'llama-3.1-8b-instant',    label: 'Llama 3.1 8B',  description: 'Small and quick', orId: 'meta-llama/llama-3.1-8b-instruct' },
+      { id: 'qwen/qwen3.8-27b',        label: 'Qwen3.8 27B',   description: 'Alibaba open model', orId: 'qwen/qwen3.8-27b' },
     ],
   },
   mistral: {
@@ -138,10 +137,10 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     baseUrl: 'https://api.mistral.ai/v1',
     requiresKey: true, allowsBaseUrl: false, playable: false,
     models: [
-      { id: 'mistral-large-latest', label: 'Mistral Large 3', description: 'Flagship 675B MoE', orId: 'mistralai/mistral-large' },
-      { id: 'mistral-small-latest', label: 'Mistral Small 4', description: 'Reasoning + vision, very cheap', orId: 'mistralai/mistral-small' },
-      { id: 'mistral-large-2512',   label: 'Large 3 (pinned)', description: 'Pinned December snapshot', orId: 'mistralai/mistral-large-2411' },
-      { id: 'ministral-8b-latest',  label: 'Ministral 8B',    description: 'Compact edge model', orId: 'mistralai/ministral-8b' },
+      { id: 'mistral-large-latest', label: 'Mistral Large',   description: 'Tracks the newest Large', orId: 'mistralai/mistral-large-4-0' },
+      { id: 'mistral-small-latest', label: 'Mistral Small',   description: 'Tracks the newest Small', orId: 'mistralai/mistral-small-2603' },
+      { id: 'mistral-large-2512',   label: 'Mistral Large 3', description: 'Pinned snapshot', orId: 'mistralai/mistral-large-2512' },
+      { id: 'ministral-8b-latest',  label: 'Ministral 8B',    description: 'Compact model', orId: 'mistralai/ministral-8b-2512' },
       { id: 'open-mistral-nemo',    label: 'Mistral Nemo',    description: 'Open-weights 12B', orId: 'mistralai/mistral-nemo' },
     ],
   },
@@ -151,13 +150,13 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     baseUrl: 'https://openrouter.ai/api/v1',
     requiresKey: true, allowsBaseUrl: false, playable: false,
     models: [
-      { id: 'anthropic/claude-fable-5',          label: 'Claude Fable 5',    description: 'Via OpenRouter' },
-      { id: 'anthropic/claude-sonnet-5',         label: 'Claude Sonnet 5',   description: 'Via OpenRouter' },
-      { id: 'openai/gpt-5.6',                    label: 'GPT-5.6 Sol',      description: 'Via OpenRouter' },
-      { id: 'x-ai/grok-4.5',                     label: 'Grok 4.5',         description: 'Via OpenRouter' },
-      { id: 'google/gemini-3.5-flash',           label: 'Gemini 3.5 Flash', description: 'Via OpenRouter' },
-      { id: 'deepseek/deepseek-v4-pro',          label: 'DeepSeek V4 Pro',  description: 'Via OpenRouter' },
-      { id: 'meta-llama/llama-4-scout-17b-16e-instruct', label: 'Llama 4 Scout', description: 'Open weights' },
+      { id: 'anthropic/claude-sonnet-5.6', label: 'Claude Sonnet 5.6', description: 'Via OpenRouter' },
+      { id: 'anthropic/claude-opus-5.6',   label: 'Claude Opus 5.6',   description: 'Via OpenRouter' },
+      { id: 'openai/gpt-6.2-sol',          label: 'GPT-6.2 Sol',       description: 'Via OpenRouter' },
+      { id: 'x-ai/grok-4.7',               label: 'Grok 4.7',          description: 'Via OpenRouter' },
+      { id: 'google/gemini-3.8-flash',     label: 'Gemini 3.8 Flash',  description: 'Via OpenRouter' },
+      { id: 'deepseek/deepseek-v4-pro',    label: 'DeepSeek V4 Pro',   description: 'Via OpenRouter' },
+      { id: 'meta-llama/llama-4-scout',    label: 'Llama 4 Scout',     description: 'Via OpenRouter' },
     ],
   },
   ollama: {

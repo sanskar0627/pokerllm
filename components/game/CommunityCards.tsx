@@ -4,7 +4,7 @@ import { memo, useRef, useEffect } from 'react'
 import type { Card } from '@/types/poker'
 
 function getCardImagePath(card: Card): string {
-  return `/images/cards/${card.rank}_${card.suit}.png`
+  return `/images/cards/${card.rank}_${card.suit}.webp`
 }
 
 function cardKey(card: Card): string {

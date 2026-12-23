@@ -29,7 +29,9 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
     if (idx === -1) continue
     const key = part.slice(0, idx).trim()
     const val = part.slice(idx + 1).trim()
-    if (key) out[key] = decodeURIComponent(val)
+    if (!key) continue
+    // One malformed cookie (even from a sibling subdomain) must not block login
+    try { out[key] = decodeURIComponent(val) } catch { out[key] = val }
   }
   return out
 }

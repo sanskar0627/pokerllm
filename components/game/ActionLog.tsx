@@ -85,7 +85,7 @@ export const ActionLog = memo(function ActionLog({ log, players }: Props) {
                 {ACTION_ICON[entry.action]} {ACTION_LABEL[entry.action] ?? entry.action.toUpperCase()}
               </span>
               {(() => {
-                const display = formatAmount(entry.action, entry.amount)
+                const display = formatAmount(entry.action, entry.action === 'raise' ? entry.total ?? entry.amount : entry.amount)
                 return display ? <span className="text-[#FFD700] ml-auto tabular-nums">{display}</span> : null
               })()}
             </div>

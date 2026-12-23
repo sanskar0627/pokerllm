@@ -36,12 +36,9 @@ export function useAudio() {
   const [soundOn, setSoundOn] = useState(true)
 
   useEffect(() => {
-    const music = getBgMusic()
-    if (musicOn) {
-      music.play().catch(() => {})
-    } else {
-      music.pause()
-    }
+    // Creating the element starts a 5 MB download, so wait until it is wanted
+    if (musicOn) getBgMusic().play().catch(() => {})
+    else bgMusic?.pause()
   }, [musicOn])
 
   const toggleMusic = useCallback(() => setMusicOn(v => !v), [])

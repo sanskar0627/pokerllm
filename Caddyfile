@@ -3,8 +3,16 @@
 # the only requirement is that poker.sanskarshukla.com resolves to this VM.
 
 poker.sanskarshukla.com {
+	# No request here is legitimately large (socket.io polls are capped at 1 MB)
+	request_body {
+		max_size 2MB
+	}
+
 	# Everything (including socket.io WebSocket upgrades) goes to the app.
 	# Caddy proxies WebSockets automatically — no extra config needed.
+	# X-Forwarded-For sent by clients is dropped by default and replaced with
+	# their real address, which the app's rate limits rely on. If you ever put a
+	# CDN in front, configure trusted_proxies or all visitors share one limit.
 	reverse_proxy app:3000
 
 	encode gzip zstd

@@ -17,13 +17,13 @@ export function TurnTimer({ timer, isSelf, playerName }: Props) {
   const startRef = useRef<number | null>(null)
   const [elapsed, setElapsed] = useState(0)
 
-  // Reset start time when a new timer begins (different player or fresh timer)
+  // Every timer event is a new object, so this also restarts the countdown when
+  // the same player acts twice in a row
   useEffect(() => {
-    startRef.current = Date.now() - (totalMs - timer.remainingMs)
+    startRef.current = Date.now() - (timer.totalMs - timer.remainingMs)
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: snap the countdown to the new timer immediately
-    setElapsed(totalMs - timer.remainingMs)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timer.playerId, totalMs])
+    setElapsed(timer.totalMs - timer.remainingMs)
+  }, [timer])
 
   // Tick every second for local countdown
   useEffect(() => {

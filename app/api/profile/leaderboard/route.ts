@@ -12,6 +12,8 @@ export async function GET() {
   // Groups by userId, counts total games and wins, sums rounds — single query.
   const stats = await prisma.gameRecord.groupBy({
     by: ['userId'],
+    // Watched games don't count. Spelled out because SQL drops nulls from "not".
+    where: { OR: [{ result: null }, { result: { not: 'watched' } }] },
     _count: { id: true },
     _sum: { rounds: true },
     having: { id: { _count: { gte: 1 } } },

@@ -129,7 +129,7 @@ export default function SignupPage() {
   return (
     <main className="relative w-full min-h-screen overflow-hidden bg-[#071417]">
       {/* Background */}
-      <img src="/images/signuppage.png" alt="" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" />
+      <img src="/images/signuppage.webp" alt="" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" />
 
       {/* Cinematic grade — deepen edges, lift the marble-right where the form lives */}
       <div

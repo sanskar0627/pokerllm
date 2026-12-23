@@ -4,7 +4,7 @@ import { rateLimit } from '@/lib/rateLimit'
 import { isProviderId, PROVIDERS, OPENROUTER_BASE_URL } from '@/lib/aiProviders/catalog'
 import { listConfigs, upsertConfig, setActiveCustom, ServiceError } from '@/lib/aiProviders/service'
 import { sanitizeBaseUrl } from '@/lib/aiProviders/validate'
-import { sameOrigin } from '@/lib/apiSecurity'
+import { keyDestinationChanged, sameOrigin } from '@/lib/apiSecurity'
 
 /**
  * GET  /api/settings/providers — list this user's configs (masked, no keys).
@@ -37,6 +37,9 @@ export async function PUT(req: NextRequest) {
   try {
     body = await req.json()
   } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
+  }
+  if (!body || typeof body !== 'object') {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
   }
   const b = body as Record<string, unknown>
@@ -113,6 +116,12 @@ export async function PUT(req: NextRequest) {
   if (!apiKey && !info.requiresKey) apiKey = 'ollama-local'
 
   try {
+    if (!apiKey) {
+      const saved = (await listConfigs(session.user.id)).find(c => c.provider === info.id && c.slot === slot)
+      if (saved && keyDestinationChanged(saved.baseUrl, baseUrl)) {
+        return NextResponse.json({ error: 'Enter your API key again to use it with a different endpoint' }, { status: 400 })
+      }
+    }
     const dto = await upsertConfig(session.user.id, { provider: info.id, slot, via, apiKey, model, baseUrl, customName })
     // Saving a custom endpoint with makeActive activates it exclusively
     if (info.id === 'custom' && b.makeActive === true) {

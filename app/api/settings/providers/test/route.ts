@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
   }
-  const bodyObj = body as Record<string, unknown>
+  const bodyObj = (body ?? {}) as Record<string, unknown>
   const provider = bodyObj.provider
 
   if (!isProviderId(provider)) {
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
   }
 
   const result = await validateProviderKey(provider, creds.apiKey, creds.baseUrl, creds.model)
-  const config = await setValidationResult(session.user.id, provider, result.ok, result.message, slot)
+  const config = await setValidationResult(session.user.id, provider, result.ok, result.message, slot, result.transient)
 
   return NextResponse.json({ ok: result.ok, message: result.message, config })
 }

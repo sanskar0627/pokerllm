@@ -28,6 +28,13 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
       TRUSTED_PROXY: "1"          # Caddy sits in front — trust X-Forwarded-For
       PORT: "3000"
+      # env_file hands the app every value in .env; it has no use for this one
+      POSTGRES_PASSWORD: ""
+    # The app runs as a normal user and needs no special privileges
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     expose:
       - "3000"
     depends_on:

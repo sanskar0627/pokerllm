@@ -9,16 +9,13 @@ const GAME_TTL = 60 * 60 // 1 hour TTL in Redis
 
 // ─── Background persistence (non-blocking) ───────────────────────────────────
 
-function persistToRedis(gameId: string, state: GameState): void {
+async function persistToRedis(gameId: string, state: GameState): Promise<void> {
   const r = getRedis()
   if (!r || !isRedisReady()) return
   try {
-    const data = JSON.stringify(state)
-    r.setex(`${GAME_PREFIX}${gameId}`, GAME_TTL, data).catch((err) => {
-      console.error(`[store] Redis persist failed for ${gameId}:`, err.message)
-    })
+    await r.setex(`${GAME_PREFIX}${gameId}`, GAME_TTL, JSON.stringify(state))
   } catch (err) {
-    console.error(`[store] Redis serialize failed for ${gameId}:`, (err as Error).message)
+    console.error(`[store] Redis persist failed for ${gameId}:`, (err as Error).message)
   }
 }
 
@@ -31,20 +28,22 @@ function deleteFromRedis(gameId: string): void {
 }
 
 // ─── Persistence control ────────────────────────────────────────────────────
-// Full serialization (including handHistory) is expensive. We only persist to
-// Redis at key moments:  showdown, game end, every 5th round, or game creation.
-// In-memory Map is always the authoritative source during gameplay.
+// Every change reaches Redis, so a crash resumes the hand that was in play.
+// Serializing the whole state is not free, so bursts collapse into one trailing
+// write per game. Showdown and game end are written at once.
 
-const PERSIST_EVERY_N_ROUNDS = 5
-const lastPersistedRound = new Map<string, number>()
+const PERSIST_DEBOUNCE_MS = 250
+const pendingWrites = new Map<string, ReturnType<typeof setTimeout>>()
 
-function shouldPersist(state: GameState): boolean {
-  // Always persist on these phases (data could be lost on crash)
-  if (state.phase === 'showdown' || state.phase === 'ended' || state.phase === 'waiting') return true
-  // Persist every N rounds
-  const lastRound = lastPersistedRound.get(state.id) ?? 0
-  if (state.roundNumber - lastRound >= PERSIST_EVERY_N_ROUNDS) return true
-  return false
+function cancelWrite(gameId: string): void {
+  clearTimeout(pendingWrites.get(gameId))
+  pendingWrites.delete(gameId)
+}
+
+function flushWrite(gameId: string): Promise<void> {
+  cancelWrite(gameId)
+  const state = games.get(gameId)
+  return state ? persistToRedis(gameId, state) : Promise.resolve()
 }
 
 // ─── Public API (stays synchronous — no call sites need to change) ───────────
@@ -55,22 +54,27 @@ export function getGame(gameId: string): GameState | undefined {
 
 export function setGame(gameId: string, state: GameState): void {
   games.set(gameId, state)
-  if (shouldPersist(state)) {
-    lastPersistedRound.set(state.id, state.roundNumber)
-    persistToRedis(gameId, state)
+  if (state.phase === 'showdown' || state.phase === 'ended') {
+    void flushWrite(gameId)
+  } else if (!pendingWrites.has(gameId)) {
+    pendingWrites.set(gameId, setTimeout(() => void flushWrite(gameId), PERSIST_DEBOUNCE_MS))
   }
 }
 
-/** Force-persist to Redis regardless of round (call on game creation). */
+/** Persist right away instead of waiting for the debounce (game creation). */
 export function setGameForce(gameId: string, state: GameState): void {
   games.set(gameId, state)
-  lastPersistedRound.set(state.id, state.roundNumber)
-  persistToRedis(gameId, state)
+  void flushWrite(gameId)
+}
+
+/** Write every game now and wait for Redis to confirm (shutdown). */
+export async function persistAllGames(): Promise<void> {
+  await Promise.all([...games.keys()].map(flushWrite))
 }
 
 export function deleteGame(gameId: string): void {
+  cancelWrite(gameId)
   games.delete(gameId)
-  lastPersistedRound.delete(gameId)
   deleteFromRedis(gameId)
 }
 

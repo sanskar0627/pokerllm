@@ -1,312 +1,224 @@
 /**
- * Permanent (Long-term) AI Memory — Postgres-backed via Prisma
+ * Long-term AI memory, in Postgres via Prisma.
  *
- * Persists across games and server restarts in Neon Postgres.
- * Each AI model has its own isolated memory per user.
- *
- * Key rules:
- *   - NEVER expose one model's memory to another model
- *   - NEVER expose permanent memory to human players (only injected into AI prompts)
- *   - All memory is scoped by (userId, aiModel) — multi-tenant safe
- *   - All writes are async (non-blocking) — fire and forget from game loop
+ * Rules:
+ *   - Everything is scoped by (userId, aiModel): no model sees another model's
+ *     memory, and nothing one user's game produced reaches another user's prompt
+ *   - It only ever goes into AI prompts, never to a human mid-game
+ *   - Notes carry their subject, so a read on Grok is not mistaken for a read
+ *     on the human, and notes about players who are not seated stay out
  */
-
 import { prisma } from '@/lib/db'
-import type {
-  AIModel,
-  AIGameMemory,
-  GameState,
-  GamePhase,
-} from '@/types/poker'
+import { compareNotes, rankNotes } from '@/lib/aiMemory'
+import type { AIGameMemory, AIModel, GameState, MemoryNote, Player, PlayerStats } from '@/types/poker'
 
-// ─── Constants ──────────────────────────────────────────────────────────────
+const MAX_PER_SUBJECT = 10   // notes per player (or 'table' / 'self'), per AI model and user
+const KEEP_NEWEST    = 3     // fresh notes get a chance before evidence decides
+const MAX_NOTES      = 120
+const MAX_PATTERNS   = 15
+const MAX_SAMPLE     = 300   // old hands stop outweighing recent ones beyond this
+const MIN_HANDS      = 2     // shorter games teach nothing
 
-const MAX_AI_NOTES_PER_USER   = 50   // per AI model, per user
-const MAX_GLOBAL_INSIGHTS     = 100  // per AI model (shared across all users)
-const MAX_PATTERNS_PER_PROFILE = 15
-const MAX_TRAITS_PER_PROFILE   = 10
+/** Who a note is about: an AI seat, the human, the AI itself, or play in general. */
+export type Subject = AIModel | 'human' | 'self' | 'table'
 
-// ─── Save an AI-authored note (the AI decides what to remember) ─────────────
+export interface LongTermNote {
+  subject: Subject | null   // null: older note saved without a subject
+  text:    string
+  seen:    number
+}
 
-export async function saveAINote(
-  model: AIModel,
-  userId: string,
-  text: string,
-  category: string,
-  gameId: string,
-  phase?: GamePhase,
-): Promise<void> {
-  const trimmed = text.trim().slice(0, 200)
-  if (!trimmed || !userId) return
+export interface LongTermMemory {
+  human: { games: number; wins: number; losses: number; style: string; traits: string[]; patterns: string[] } | null
+  notes: LongTermNote[]
+}
 
-  try {
-    // Check for exact duplicate
-    const existing = await prisma.aiNote.findFirst({
-      where: { aiModel: model, userId, text: trimmed },
-    })
-    if (existing) {
-      console.log(`[PERM-MEM] ⏭️ ${model.toUpperCase()} skipped duplicate note`)
-      return
-    }
+export const subjectOf = (p: Pick<Player, 'isAI' | 'model'>): Subject => (p.isAI && p.model ? p.model : 'human')
 
-    await prisma.aiNote.create({
-      data: {
-        aiModel: model,
-        userId,
-        text: trimmed,
-        category,
-        gameId,
-        phase: phase ?? null,
-      },
-    })
+// ─── Note format: "@grok Overbets the river as a bluff (x3)" ─────────────────
 
-    // Enforce cap — delete oldest if over limit
-    const count = await prisma.aiNote.count({
+export function formatNote(n: LongTermNote): string {
+  return `${n.subject ? `@${n.subject} ` : ''}${n.text.slice(0, 160)}${n.seen > 1 ? ` (x${n.seen})` : ''}`
+}
+
+export function parseNote(raw: string): LongTermNote {
+  const m = raw.match(/^(?:@(\w+) )?([\s\S]*?)(?: \(x(\d+)\))?$/)
+  return { subject: (m?.[1] as Subject) ?? null, text: m?.[2] ?? raw, seen: Number(m?.[3] ?? 1) }
+}
+
+// ─── Recall ──────────────────────────────────────────────────────────────────
+
+/** Everything this model remembers that is relevant to who is seated now. */
+export async function recall(model: AIModel, userId: string, seated: Subject[]): Promise<LongTermMemory> {
+  const [profile, rows] = await Promise.all([
+    seated.includes('human')
+      ? prisma.aiPlayerProfile.findUnique({ where: { userId_aiModel: { userId, aiModel: model } } })
+      : null,
+    prisma.aiNote.findMany({
       where: { aiModel: model, userId },
-    })
-    if (count > MAX_AI_NOTES_PER_USER) {
-      const oldest = await prisma.aiNote.findMany({
-        where: { aiModel: model, userId },
-        orderBy: { createdAt: 'asc' },
-        take: count - MAX_AI_NOTES_PER_USER,
-        select: { id: true },
-      })
-      await prisma.aiNote.deleteMany({
-        where: { id: { in: oldest.map((n: { id: string }) => n.id) } },
-      })
-    }
+      orderBy: { createdAt: 'desc' },
+      take: MAX_NOTES,
+    }),
+  ])
+  const relevant = new Set<Subject | null>([...seated, 'self', 'table', null])
+  const notes = (rows as { text: string }[])
+    .map(r => parseNote(r.text))
+    .filter(n => relevant.has(n.subject))
 
-    console.log(`[PERM-MEM] 🧠 ${model.toUpperCase()} saved note [${category}]: "${trimmed.slice(0, 60)}..."`)
-  } catch (err) {
-    console.error(`[PERM-MEM] ❌ Failed to save AI note:`, (err as Error).message)
+  return {
+    human: profile && profile.gamesPlayed > 0 ? {
+      games: profile.gamesPlayed, wins: profile.wins, losses: profile.losses,
+      style: profile.overallStyle, traits: profile.traits, patterns: profile.patterns,
+    } : null,
+    notes,
   }
 }
 
-// ─── Promote game learnings to permanent storage ────────────────────────────
+// ─── Lifetime stats, stored as readable traits: "Plays 45% of hands (n=60)" ──
 
+const TRAITS: { label: string; tail: string; from: (s: PlayerStats) => [hits: number, n: number] }[] = [
+  { label: 'Plays',           tail: ' of hands',               from: s => [s.vpipHands, s.handsPlayed] },
+  { label: 'Raises preflop',  tail: ' of hands',               from: s => [Math.min(s.preflopRaiseHands ?? s.preflopRaises, s.handsPlayed), s.handsPlayed] },
+  { label: 'Raises over calling', tail: '',                    from: s => [s.raises, s.raises + s.calls] },
+  { label: 'Folds to a raise',tail: ' of the time',            from: s => [s.foldToRaise, s.facedRaise] },
+  { label: 'Bluffing in',     tail: ' of shown post-flop raises', from: s => [s.bluffsDetected, s.bluffAttempts] },
+]
+
+function parseTrait(t: string, label: string): { pct: number; n: number } | null {
+  const m = t.match(/^(.+?) (\d+)%.*?\(n=(\d+)\)$/)
+  if (m && m[1] === label) return { pct: Number(m[2]), n: Number(m[3]) }
+  // Older rows: "VPIP 45% over 23 hands"
+  const old = label === 'Plays' ? t.match(/^VPIP (\d+)% over (\d+)/) : null
+  return old ? { pct: Number(old[1]), n: Number(old[2]) } : null
+}
+
+export function mergeTraits(old: string[], s: PlayerStats): string[] {
+  const out: string[] = []
+  for (const { label, tail, from } of TRAITS) {
+    const prev = old.map(t => parseTrait(t, label)).find(Boolean)
+    const [hits, n] = from(s)
+    const prevN = Math.min(prev?.n ?? 0, MAX_SAMPLE)
+    if (prevN + n === 0) continue
+    const pct = Math.round((((prev?.pct ?? 0) / 100) * prevN + hits) / (prevN + n) * 100)
+    out.push(`${label} ${pct}%${tail} (n=${prevN + n})`)
+  }
+  return out
+}
+
+export function styleFromTraits(traits: string[]): string {
+  const get = (label: string) => traits.map(t => parseTrait(t, label)).find(Boolean)
+  const vpip = get('Plays'), agg = get('Raises over calling')
+  if (!vpip || vpip.n < 8) return 'Unknown'
+  const aggressive = (agg?.pct ?? 0) >= 45
+  if (vpip.pct >= 60) return aggressive ? 'LAG (Loose-Aggressive)' : 'Calling Station'
+  if (vpip.pct <= 30) return aggressive ? 'TAG (Tight-Aggressive)' : 'Nit (Tight-Passive)'
+  return aggressive ? 'Aggressive' : 'Balanced'
+}
+
+// ─── Consolidation: one finished game → a few durable notes ──────────────────
+
+/** Merge fresh observations into the saved ones. Pure, so it can be tested. */
+export function mergeNotes(saved: LongTermNote[], fresh: LongTermNote[]): LongTermNote[] {
+  let out = [...saved]
+  for (const f of fresh) {
+    let seen = f.seen
+    out = out.flatMap(n => {
+      const rel = n.subject === f.subject ? compareNotes(n.text, f.text) : 'new'
+      if (rel === 'new') return [n]
+      if (rel === 'same') { seen += n.seen; return [] }
+      // A contrary sighting weakens an established read before it replaces it
+      const left = Math.floor(n.seen / 2)
+      return left > f.seen ? [{ ...n, seen: left }] : []
+    })
+    out.push({ ...f, seen: Math.min(seen, 99) })
+  }
+  return capNotes(out)
+}
+
+/** Per subject, so ten games without Grok do not push out what we know of Grok. */
+function capNotes(notes: LongTermNote[]): LongTermNote[] {
+  const keep = new Set<LongTermNote>()
+  for (const subject of new Set(notes.map(n => n.subject))) {
+    const own = notes.filter(n => n.subject === subject).reverse()   // newest first
+    const fresh = own.slice(0, KEEP_NEWEST)
+    const proven = own.slice(KEEP_NEWEST).sort((a, b) => b.seen - a.seen)
+    for (const n of [...fresh, ...proven].slice(0, MAX_PER_SUBJECT)) keep.add(n)
+  }
+  return notes.filter(n => keep.has(n))
+}
+
+function distil(mem: AIGameMemory, state: GameState): LongTermNote[] {
+  const now = state.handHistory.length
+  const take = (notes: MemoryNote[], subject: Subject, n: number) =>
+    rankNotes(notes, now, n).map(x => ({ subject, text: x.text, seen: x.seen }))
+  const out: LongTermNote[] = []
+  for (const [id, notes] of Object.entries(mem.opponentNotes)) {
+    const p = state.players.find(q => q.id === id)
+    if (p) out.push(...take(notes, subjectOf(p), 3))
+  }
+  return [...out, ...take(mem.strategyNotes, 'table', 3), ...take(mem.selfNotes, 'self', 2)]
+}
+
+/** Store what one AI learned from a game. Never throws. */
 export async function promoteGameLearnings(
   model: AIModel,
-  userId: string,
-  gameMemory: AIGameMemory,
-  opponents: { name: string; isAI: boolean; won: boolean }[],
-  gameState: GameState,
+  mem: AIGameMemory,
+  state: GameState,
+  outcome: 'finished' | 'unfinished',
 ): Promise<void> {
-  try {
-    // ── Update player profiles for each opponent ──────────────────────────
-    for (const opp of opponents) {
-      if (opp.isAI) continue // Only build profiles for human players
+  const { userId } = state
+  if (!userId || state.handHistory.length < MIN_HANDS) return
 
-      // Upsert the profile
-      const profile = await prisma.aiPlayerProfile.upsert({
-        where: {
-          userId_aiModel: { userId, aiModel: model },
-        },
-        create: {
-          userId,
-          aiModel: model,
-          gamesPlayed: 1,
-          wins: opp.won ? 1 : 0,
-          losses: opp.won ? 0 : 1,
-          overallStyle: 'Unknown',
-          traits: [],
-          patterns: [],
-        },
+  try {
+    const fresh = distil(mem, state)
+    if (fresh.length > 0) {
+      const rows = await prisma.aiNote.findMany({
+        where: { aiModel: model, userId }, orderBy: { createdAt: 'asc' },
+      }) as { id: string; text: string }[]
+      const before = new Set(rows.map(r => r.text))
+      const merged = mergeNotes(rows.map(r => parseNote(r.text)), fresh)
+      const after = new Set(merged.map(formatNote))
+      const gone = rows.filter(r => !after.has(r.text)).map(r => r.id)
+
+      await prisma.$transaction([
+        prisma.aiNote.deleteMany({ where: { id: { in: gone } } }),
+        prisma.aiNote.createMany({
+          data: merged.filter(n => !before.has(formatNote(n))).map(n => ({
+            aiModel: model, userId, gameId: state.id,
+            text: formatNote(n),
+            category: n.subject === 'table' ? 'strategy' : n.subject === 'self' ? 'mistake' : 'opponent',
+          })),
+        }),
+      ])
+    }
+
+    const human = state.players.find(p => !p.isAI)
+    const stats = human && state.playerStats[human.id]
+    if (human && stats) {
+      const where = { userId_aiModel: { userId, aiModel: model } }
+      const old = await prisma.aiPlayerProfile.findUnique({ where })
+      const traits = mergeTraits(old?.traits ?? [], stats)
+      let patterns = old?.patterns ?? []
+      for (const n of rankNotes(mem.opponentNotes[human.id] ?? [], state.handHistory.length, 4).reverse()) {
+        patterns = [...patterns.filter(p => compareNotes(p, n.text) === 'new'), n.text]
+      }
+      // Busting is a loss even if the AIs were still playing when they left
+      const lost = !human.isActive || (outcome === 'finished' && human.stack === 0)
+      const won = outcome === 'finished' && !lost
+      const data = { traits, patterns: patterns.slice(-MAX_PATTERNS), overallStyle: styleFromTraits(traits) }
+      await prisma.aiPlayerProfile.upsert({
+        where,
+        create: { userId, aiModel: model, gamesPlayed: 1, wins: won ? 1 : 0, losses: lost ? 1 : 0, ...data },
         update: {
           gamesPlayed: { increment: 1 },
-          wins: opp.won ? { increment: 1 } : undefined,
-          losses: opp.won ? undefined : { increment: 1 },
-        },
-      })
-
-      // Merge opponent notes from reflections
-      const newPatterns = [...profile.patterns]
-      const oppNotes = Object.entries(gameMemory.opponentNotes)
-      for (const [oppId, notes] of oppNotes) {
-        const matchedPlayer = gameState.players.find(p => p.id === oppId)
-        if (matchedPlayer && !matchedPlayer.isAI) {
-          for (const note of notes) {
-            const trimmed = note.trim().slice(0, 120)
-            if (trimmed && !newPatterns.includes(trimmed)) {
-              newPatterns.push(trimmed)
-            }
-          }
-        }
-      }
-
-      // Derive play style from PlayerStats
-      const oppPlayer = gameState.players.find(p => !p.isAI)
-      let overallStyle = profile.overallStyle
-      const newTraits = [...profile.traits]
-
-      if (oppPlayer) {
-        const stats = gameState.playerStats[oppPlayer.id]
-        if (stats && stats.handsPlayed >= 3) {
-          const vpip = Math.round((stats.vpipHands / stats.handsPlayed) * 100)
-          const aggFactor = (stats.calls + stats.checks) > 0
-            ? stats.raises / (stats.calls + stats.checks)
-            : stats.raises > 0 ? 99 : 0
-
-          if (vpip >= 60 && aggFactor >= 1.5)      overallStyle = 'LAG (Loose-Aggressive)'
-          else if (vpip >= 60)                       overallStyle = 'Calling Station'
-          else if (vpip <= 30 && aggFactor >= 1.5)  overallStyle = 'TAG (Tight-Aggressive)'
-          else if (vpip <= 30)                       overallStyle = 'Nit (Tight-Passive)'
-          else if (aggFactor >= 2.0)                overallStyle = 'Aggressive'
-          else                                       overallStyle = 'Balanced'
-
-          const vpipTrait = `VPIP ${vpip}% over ${stats.handsPlayed} hands`
-          const existingVpipIdx = newTraits.findIndex(t => t.startsWith('VPIP'))
-          if (existingVpipIdx >= 0) newTraits[existingVpipIdx] = vpipTrait
-          else newTraits.push(vpipTrait)
-        }
-      }
-
-      // Cap arrays
-      const cappedPatterns = newPatterns.slice(-MAX_PATTERNS_PER_PROFILE)
-      const cappedTraits = newTraits.slice(-MAX_TRAITS_PER_PROFILE)
-
-      await prisma.aiPlayerProfile.update({
-        where: { userId_aiModel: { userId, aiModel: model } },
-        data: {
-          patterns: cappedPatterns,
-          traits: cappedTraits,
-          overallStyle,
+          ...(won ? { wins: { increment: 1 } } : {}),
+          ...(lost ? { losses: { increment: 1 } } : {}),
+          ...data,
         },
       })
     }
-
-    // ── Promote strategy insights to global memory ─────────────────────────
-    for (const insight of gameMemory.strategyNotes) {
-      const trimmed = insight.trim().slice(0, 120)
-      if (!trimmed) continue
-
-      try {
-        await prisma.aiGlobalInsight.create({
-          data: { aiModel: model, text: trimmed, source: 'game_learning' },
-        })
-      } catch {
-        // Unique constraint violation = duplicate, skip silently
-      }
-    }
-
-    // Enforce global insight cap
-    const globalCount = await prisma.aiGlobalInsight.count({
-      where: { aiModel: model },
-    })
-    if (globalCount > MAX_GLOBAL_INSIGHTS) {
-      const oldest = await prisma.aiGlobalInsight.findMany({
-        where: { aiModel: model },
-        orderBy: { createdAt: 'asc' },
-        take: globalCount - MAX_GLOBAL_INSIGHTS,
-        select: { id: true },
-      })
-      await prisma.aiGlobalInsight.deleteMany({
-        where: { id: { in: oldest.map((o: { id: string }) => o.id) } },
-      })
-    }
-
-    console.log(`[PERM-MEM] 🧠 ${model.toUpperCase()} promoted learnings for user ${userId.slice(0, 8)}...`)
+    console.log(`[memory] ${model} kept ${fresh.length} note(s) from game ${state.id}`)
   } catch (err) {
-    console.error(`[PERM-MEM] ❌ Failed to promote learnings:`, (err as Error).message)
+    console.error(`[memory] ${model} could not save learnings:`, (err as Error).message)
   }
-}
-
-// ─── Build prompt section with permanent memory ─────────────────────────────
-
-export async function buildPermanentMemorySection(
-  model: AIModel,
-  userId: string,
-): Promise<string> {
-  try {
-    const lines: string[] = []
-
-    // ── Per-user opponent profile ──────────────────────────────────────────
-    const profile = await prisma.aiPlayerProfile.findUnique({
-      where: { userId_aiModel: { userId, aiModel: model } },
-    })
-
-    if (profile && profile.gamesPlayed > 0) {
-      const winRate = Math.round((profile.wins / profile.gamesPlayed) * 100)
-      lines.push(`  This player — seen in ${profile.gamesPlayed} game(s), style: ${profile.overallStyle}, win rate: ${winRate}%`)
-
-      if (profile.patterns.length > 0) {
-        const recent = profile.patterns.slice(-4)
-        for (const p of recent) lines.push(`    • ${p}`)
-      }
-      if (profile.traits.length > 0) {
-        const recent = profile.traits.slice(-3)
-        for (const t of recent) lines.push(`    • ${t}`)
-      }
-    } else {
-      lines.push(`  NEW player — no history yet, observe carefully.`)
-    }
-
-    // ── AI-authored personal notes about this user ─────────────────────────
-    const notes = await prisma.aiNote.findMany({
-      where: { aiModel: model, userId },
-      orderBy: { createdAt: 'desc' },
-      take: 15,
-    })
-
-    if (notes.length > 0) {
-      lines.push('')
-      lines.push('  YOUR SAVED NOTES (written by you in previous games):')
-
-      // Group by category
-      const byCategory = new Map<string, string[]>()
-      for (const note of notes) {
-        if (!byCategory.has(note.category)) byCategory.set(note.category, [])
-        byCategory.get(note.category)!.push(note.text)
-      }
-
-      for (const [cat, catNotes] of byCategory) {
-        const recent = catNotes.slice(0, 4)
-        lines.push(`    [${cat.toUpperCase()}]`)
-        for (const n of recent) lines.push(`      • ${n}`)
-      }
-    }
-
-    // ── Global strategy insights (from all games, all users) ───────────────
-    const globalInsights = await prisma.aiGlobalInsight.findMany({
-      where: { aiModel: model },
-      orderBy: { createdAt: 'desc' },
-      take: 5,
-    })
-
-    if (globalInsights.length > 0) {
-      lines.push('')
-      lines.push('  Cross-game strategy learnings:')
-      for (const g of globalInsights) lines.push(`    • ${g.text}`)
-    }
-
-    if (lines.length === 0) {
-      return '  No long-term memories yet — first game with this system.'
-    }
-
-    return lines.join('\n')
-  } catch (err) {
-    console.error(`[PERM-MEM] ❌ Failed to build memory section:`, (err as Error).message)
-    return '  No long-term memories yet — memory system unavailable.'
-  }
-}
-
-// ─── Admin / debug helpers ──────────────────────────────────────────────────
-
-export async function clearPermanentMemory(model: AIModel, userId?: string): Promise<void> {
-  if (userId) {
-    await prisma.aiPlayerProfile.deleteMany({ where: { aiModel: model, userId } })
-    await prisma.aiNote.deleteMany({ where: { aiModel: model, userId } })
-    console.log(`[PERM-MEM] 🗑️ Cleared ${model} memory for user ${userId.slice(0, 8)}...`)
-  } else {
-    await prisma.aiPlayerProfile.deleteMany({ where: { aiModel: model } })
-    await prisma.aiNote.deleteMany({ where: { aiModel: model } })
-    await prisma.aiGlobalInsight.deleteMany({ where: { aiModel: model } })
-    console.log(`[PERM-MEM] 🗑️ Cleared ALL permanent memory for ${model}`)
-  }
-}
-
-export async function clearAllPermanentMemory(): Promise<void> {
-  await prisma.aiPlayerProfile.deleteMany()
-  await prisma.aiNote.deleteMany()
-  await prisma.aiGlobalInsight.deleteMany()
-  console.log(`[PERM-MEM] 🗑️ Cleared ALL permanent memory for ALL models`)
 }

@@ -34,6 +34,40 @@ async function sendViaResend(to: string, subject: string, html: string): Promise
 }
 
 /**
+ * Someone tried to sign up with an address that already has an account. The
+ * sign-up form can't say so without revealing who is registered, so the owner
+ * of the inbox is told here instead.
+ */
+export async function sendAccountExistsEmail(email: string) {
+  const loginUrl = `${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/login`
+  const font = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;"
+  const html = `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"/><title>You already have an account</title></head>
+<body style="margin:0;padding:40px 16px;background-color:#ffffff;">
+  <div style="max-width:400px;margin:0 auto;padding:36px 40px;border-radius:12px;background-color:#1a0a2e;text-align:center;">
+    <h1 style="margin:0;${font}font-size:22px;color:#ffffff;">You already have an account</h1>
+    <p style="margin:16px 0 28px;${font}font-size:15px;color:#c4b5e0;line-height:1.7;">
+      Someone tried to sign up to PokerLLM with this email, but it is already registered.
+      Log in with your password, or with Google if that is how you joined.
+    </p>
+    <a href="${loginUrl}" style="display:inline-block;padding:14px 48px;border-radius:8px;background-color:#FFD700;${font}font-size:15px;font-weight:700;color:#1a0a2e;text-decoration:none;">Log in</a>
+    <p style="margin:28px 0 0;${font}font-size:11px;color:#8b7aa8;line-height:1.6;">
+      If it wasn&rsquo;t you, you can safely ignore this. Nothing has changed.
+    </p>
+  </div>
+</body>
+</html>`
+
+  try {
+    await sendViaResend(email, 'You already have a PokerLLM account', html)
+  } catch (error) {
+    console.error('Failed to send account-exists email:', error)
+  }
+}
+
+/**
  * Send a verification email with a magic link.
  * Token expires in 15 minutes.
  */

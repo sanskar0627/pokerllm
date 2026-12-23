@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import type { WinnerInfo, ClientPlayer, Card } from '@/types/poker'
 
 function getCardImagePath(card: Card): string {
-  return `/images/cards/${card.rank}_${card.suit}.png`
+  return `/images/cards/${card.rank}_${card.suit}.webp`
 }
 
 // ─── Animated counter — counts up from 0 to target ────────────────────────

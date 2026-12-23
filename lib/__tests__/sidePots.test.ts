@@ -1,8 +1,10 @@
 /**
  * Side pot calculation tests.
- * Run: npx tsx lib/__tests__/sidePots.test.ts
+ * Run: bun test
  */
 
+import { test } from 'node:test'
+import nodeAssert from 'node:assert/strict'
 import { determineWinners } from '../handEvaluator'
 import type { GameState, Player, Card } from '../../types/poker'
 
@@ -230,8 +232,7 @@ console.log('\n═══ Test 7: 4 Players, 2 All-Ins + 2 Active ═══')
   assert(totalDistributed === 3800, `Total distributed equals pot: ${totalDistributed} === 3800`)
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
-console.log(`\n${'═'.repeat(50)}`)
-console.log(`Results: ${passed} passed, ${failed} failed`)
-if (failed > 0) process.exit(1)
-else console.log('All tests passed! ✅')
+test('side pots', () => {
+  nodeAssert.equal(failed, 0)
+  nodeAssert.ok(passed > 0)
+})

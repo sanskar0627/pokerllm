@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import type { AIThinkingEntry, AIModel } from '@/types/poker'
 import { AI_META } from '@/lib/aiMeta'
-import { ModelLogo } from '@/components/lobby/LLMSelector'
+import { ModelLogo } from '@/components/lobby/ModelLogo'
 
 // ─── Model name colors (matches ChatPanel convention) ───────────────────────
 

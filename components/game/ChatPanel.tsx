@@ -111,7 +111,8 @@ export const ChatPanel = memo(function ChatPanel({ chatLog, onSend }: Props) {
       {/* Desktop: always-visible overlay. Mobile: slide-up panel */}
       <div className={`
         fixed z-30 pointer-events-none
-        sm:bottom-8 sm:left-10 sm:w-[380px]
+        sm:bottom-28 sm:left-4 sm:w-[260px]
+        xl:bottom-8 xl:left-10 xl:w-[min(380px,calc(50vw-392px))]
         bottom-0 left-0 right-0 w-full
         transition-transform duration-200 ease-out
         ${mobileOpen ? 'translate-y-0' : 'translate-y-full sm:translate-y-0'}

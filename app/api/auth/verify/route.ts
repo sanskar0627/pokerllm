@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { prisma } from '@/lib/db'
+import { consumeVerificationToken } from '@/lib/auth'
 import { rateLimit, clientIpFrom } from '@/lib/rateLimit'
 
 export async function GET(req: Request) {
@@ -14,9 +14,7 @@ export async function GET(req: Request) {
       )
     }
 
-    const url = new URL(req.url)
-    const token = url.searchParams.get('token')
-
+    const token = new URL(req.url).searchParams.get('token')
     if (!token) {
       return NextResponse.json(
         { error: 'Verification token is required' },
@@ -24,40 +22,12 @@ export async function GET(req: Request) {
       )
     }
 
-    // Find the verification token
-    const verificationToken = await prisma.verificationToken.findUnique({
-      where: { token },
-    })
-
-    if (!verificationToken) {
+    if (!await consumeVerificationToken(token)) {
       return NextResponse.json(
         { error: 'Invalid or expired verification token' },
         { status: 400 }
       )
     }
-
-    // Check if token has expired
-    if (verificationToken.expires < new Date()) {
-      // Clean up expired token
-      await prisma.verificationToken.delete({
-        where: { token },
-      })
-      return NextResponse.json(
-        { error: 'Verification token has expired. Please sign up again.' },
-        { status: 400 }
-      )
-    }
-
-    // Mark user as verified
-    await prisma.user.update({
-      where: { email: verificationToken.identifier },
-      data: { emailVerified: new Date() },
-    })
-
-    // Delete the used token
-    await prisma.verificationToken.delete({
-      where: { token },
-    })
 
     return NextResponse.json({ message: 'Email verified successfully' })
   } catch (error) {

@@ -246,7 +246,12 @@ export function determineWinners(state: GameState): WinnerInfo[] {
     }
 
     // All eligible players who tie for best hand
+    // Odd chips go one each, starting left of the button
+    const n = state.players.length
+    const fromButton = (e: { player: { id: string } }) =>
+      (state.players.findIndex(p => p.id === e.player.id) - state.dealerIdx - 1 + n) % n
     const potWinners = eligible.filter(e => compareHands(e.result, best) === 0)
+      .sort((a, b) => fromButton(a) - fromButton(b))
     const share = Math.floor(pot.amount / potWinners.length)
     const remainder = pot.amount - share * potWinners.length
 
@@ -254,7 +259,7 @@ export function determineWinners(state: GameState): WinnerInfo[] {
       const pw = potWinners[i]
       const prev = winnings.get(pw.player.id) ?? { amount: 0, handName: pw.result.name }
       winnings.set(pw.player.id, {
-        amount: prev.amount + share + (i === 0 ? remainder : 0),
+        amount: prev.amount + share + (i < remainder ? 1 : 0),
         handName: pw.result.name,
       })
     }

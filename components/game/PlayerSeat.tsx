@@ -3,12 +3,12 @@
 import { memo, useRef, useEffect } from 'react'
 import type { ClientPlayer, Card, AIModel } from '@/types/poker'
 import { AI_META } from '@/lib/aiMeta'
-import { ModelLogo } from '@/components/lobby/LLMSelector'
+import { ModelLogo } from '@/components/lobby/ModelLogo'
 
 // ─── Card rendering with real images ─────────────────────────────────────────
 
 function getCardImagePath(card: Card): string {
-  return `/images/cards/${card.rank}_${card.suit}.png`
+  return `/images/cards/${card.rank}_${card.suit}.webp`
 }
 
 // Generate a stable key for a card to detect new vs existing cards
@@ -25,7 +25,7 @@ function CardFace({ card, delay, large, skipAnimation }: { card: Card | '??'; de
     return (
       <div className={skipAnimation ? '' : 'animate-deal'} style={skipAnimation ? undefined : { animationDelay: `${delay ?? 0}ms` }}>
         <img
-          src="/images/card-back.png"
+          src="/images/card-back.webp"
           alt="Card back"
           className={`rounded-md shadow-lg ${sizeClass} will-change-transform`}
           draggable={false}
@@ -90,7 +90,7 @@ function Avatar({ player, meta, isSelf, isActive }: {
       <div className={`w-11 h-11 sm:w-16 sm:h-16 rounded-full overflow-hidden border-2 sm:border-[3px] ${borderColor} transition-all duration-300 ${glowClass}
         shadow-[0_0_16px_rgba(255,215,0,0.3)]`}>
         <img
-          src="/images/avatar-placeholder.png"
+          src="/images/avatar-placeholder.webp"
           alt={player.name}
           className="w-full h-full object-cover"
         />

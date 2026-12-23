@@ -92,8 +92,9 @@ export default function LoginPage() {
         redirect: false,
       })
       if (res?.error) {
-        setError(res.error === 'EMAIL_NOT_VERIFIED'
-          ? 'Please verify your email before logging in.'
+        setError(
+          res.code === 'EMAIL_NOT_VERIFIED' ? 'Please verify your email before logging in.'
+          : res.code === 'TOO_MANY_ATTEMPTS' ? 'Too many attempts. Please wait 15 minutes and try again.'
           : 'Invalid email or password')
       } else {
         window.location.href = '/'
@@ -124,7 +125,7 @@ export default function LoginPage() {
   return (
     <main className="relative w-full min-h-screen overflow-hidden bg-[#0a0618]">
       {/* Background */}
-      <img src="/images/loginpageview.png" alt="" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" />
+      <img src="/images/loginpageview.webp" alt="" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" />
 
       {/* Cinematic grade — deepen edges, settle the gold frame on the right */}
       <div

@@ -4,7 +4,7 @@ import { memo } from 'react'
 
 interface Props {
   pot:        number
-  currentBet: number
+  toCall:     number
   phase:      string
   roundNumber?: number
   bigBlind?:    number
@@ -39,7 +39,7 @@ function CoinStack({ pot, bigBlind }: { pot: number; bigBlind: number }) {
   )
 }
 
-export const PotDisplay = memo(function PotDisplay({ pot, currentBet, phase, roundNumber, bigBlind = 200 }: Props) {
+export const PotDisplay = memo(function PotDisplay({ pot, toCall, phase, roundNumber, bigBlind = 200 }: Props) {
   const phaseLabel = phase.toUpperCase()
 
   return (
@@ -70,13 +70,13 @@ export const PotDisplay = memo(function PotDisplay({ pot, currentBet, phase, rou
         </div>
 
         {/* To Call — beside pot */}
-        {currentBet > 0 && (
+        {toCall > 0 && (
           <div className="flex items-center gap-1.5 sm:gap-2 bg-black/55 border sm:border-2 border-[#00FFFF]/40 rounded-full px-2.5 sm:px-5 py-1.5 sm:py-3
                           shadow-[0_0_16px_rgba(0,255,255,0.15),_inset_0_2px_8px_rgba(0,0,0,0.5)]">
             <div className="flex flex-col items-start">
               <span className="font-pixel text-[4px] sm:text-[6px] text-[#00FFFF]/60 tracking-wider">TO CALL</span>
               <span className="font-pixel text-[10px] sm:text-[16px] text-[#00FFFF] tabular-nums font-bold drop-shadow-[0_0_10px_rgba(0,255,255,0.4)]">
-                {currentBet.toLocaleString()}
+                {toCall.toLocaleString()}
               </span>
             </div>
           </div>
