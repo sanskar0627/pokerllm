@@ -17,14 +17,14 @@ export type GamePhase =
 
 export type PlayerAction = 'fold' | 'call' | 'raise' | 'check'
 
-export type AIModel =
-  | 'claude'
-  | 'chatgpt'
-  | 'gemini'
-  | 'grok'
-  | 'deepseek'
-  | 'groq'
-  | 'custom'      // user-defined OpenAI-compatible provider (BYOK settings)
+export const AI_MODELS = [
+  'claude', 'chatgpt', 'gemini', 'grok', 'deepseek',
+  'qwen', 'kimi', 'glm', 'mistral', 'minimax', 'muse',
+  'groq',
+  'custom',
+] as const
+
+export type AIModel = (typeof AI_MODELS)[number]
 
 export interface Player {
   id:        string
@@ -43,76 +43,73 @@ export interface Player {
 
 export interface ActionLog {
   playerId: string
-  action:   PlayerAction | 'post_sb' | 'post_bb'   // blind posting
-  amount:   number    // chips added by this action
-  total?:   number    // the player's bet on this street afterwards
+  action:   PlayerAction | 'post_sb' | 'post_bb'
+  amount:   number
+  total?:   number
   phase:    GamePhase
   ts:       number
 }
 
 export interface LegalActions {
-  callAmount: number    // chips needed to call, capped at the stack
+  callAmount: number
   canCheck:   boolean
   canCall:    boolean
   canRaise:   boolean
-  minRaiseTo: number    // raise amounts are total bets
-  maxRaiseTo: number    // all-in
+  minRaiseTo: number
+  maxRaiseTo: number
 }
 
-// Summary of a completed hand — stored permanently for AI analysis
 export interface HandSummary {
   roundNumber:    number
   winners:        { playerId: string; handName: string; amount: number }[]
   communityCards: Card[]
   pot:            number
-  playerActions:  Record<string, {  // keyed by playerId
+  playerActions:  Record<string, {
     actions: { action: string; amount: number; total?: number; phase: string }[]
     finalBet: number
     folded:   boolean
     wentToShowdown: boolean
-    // Showdown data — only set if wentToShowdown is true
-    showdownCards?: Card[]      // the hole cards they revealed
-    showdownHandName?: string   // e.g. "Two Pair", "Flush"
-    showdownHandRank?: number   // 1 (Royal Flush) to 10 (High Card)
-    chipChange?: number         // net chips won/lost this hand (positive = profit)
+    showdownCards?: Card[]
+    showdownHandName?: string
+    showdownHandRank?: number
+    chipChange?: number
   }>
 }
 
-// Round-by-round stack record — tracks how each player's chips change over time
 export interface StackSnapshot {
   roundNumber:  number
-  stackBefore:  number    // chips at start of this round
-  stackAfter:   number    // chips at end of this round
-  chipChange:   number    // net change this round
+  stackBefore:  number
+  stackAfter:   number
+  chipChange:   number
 }
 
-// Cumulative per-player stats that persist across hands
 export interface PlayerStats {
   handsPlayed:   number
-  vpipHands:     number   // hands where player voluntarily put chips in (not just blinds)
+  vpipHands:     number
   folds:         number
   calls:         number
   raises:        number
   checks:        number
-  preflopRaises: number   // every preflop raise, including re-raises
-  preflopRaiseHands?: number   // hands with at least one preflop raise (PFR)
+  preflopRaises: number
+  preflopRaiseHands?: number
   showdowns:     number
-  showdownWins?: number   // pots won at a real showdown
-  wins:          number   // pots won, including by everyone folding
-  totalBet:      number   // total chips wagered across all hands
-  foldToRaise:   number   // times folded after facing a raise
-  facedRaise:    number   // times faced a raise (for fold-to-raise %)
-  // ── Extended tracking (full opponent dossier) ──
-  startingStack:   number            // chips at game start (baseline)
-  stackHistory:    StackSnapshot[]   // round-by-round chip record
-  biggestWin:      number            // largest single-hand profit
-  biggestLoss:     number            // largest single-hand loss (stored as negative)
-  currentStreak:   number            // positive = consecutive wins, negative = consecutive losses
-  longestWinStreak:  number          // best winning streak this game
-  longestLoseStreak: number          // worst losing streak this game
-  bluffsDetected:  number            // raised aggressively + showed weak hand at showdown
-  bluffAttempts:   number            // total aggressive showdowns (denominator for bluff rate)
-  // Phase-specific action counts (preflop vs postflop behavior)
+  showdownWins?: number
+  wins:          number
+  totalBet:      number
+  foldToRaise:   number
+  facedRaise:    number
+  shoveHands?:   number
+  facedShove?:   number
+  foldedToShove?: number
+  startingStack:   number
+  stackHistory:    StackSnapshot[]
+  biggestWin:      number
+  biggestLoss:     number
+  currentStreak:   number
+  longestWinStreak:  number
+  longestLoseStreak: number
+  bluffsDetected:  number
+  bluffAttempts:   number
   preflopFolds:   number
   preflopCalls:   number
   preflopChecks:  number
@@ -132,16 +129,17 @@ export interface PlayerStats {
 
 export interface GameState {
   id:             string
-  userId:         string              // authenticated user who created this game (for AI memory scoping)
-  watchOnly:      boolean             // true = spectator mode (all AI cards visible to viewer)
+  userId:         string
+  watchOnly:      boolean
   phase:          GamePhase
   players:        Player[]
   deck:           Card[]
   communityCards: Card[]
   pot:            number
   currentBet:     number
-  lastRaiseSize:  number            // min raise increment (for short all-in rules)
+  lastRaiseSize:  number
   currentTurnIdx: number
+  runout?:        boolean
   dealerIdx:      number
   smallBlindIdx:  number
   bigBlindIdx:    number
@@ -150,8 +148,8 @@ export interface GameState {
   roundNumber:    number
   winners?:       WinnerInfo[]
   log:            ActionLog[]
-  handHistory:    HandSummary[]                // complete history of every past hand
-  playerStats:    Record<string, PlayerStats>  // cumulative stats across all hands
+  handHistory:    HandSummary[]
+  playerStats:    Record<string, PlayerStats>
   createdAt:      number
   lastActionAt:   number
 }
@@ -179,32 +177,29 @@ export type ClientGameState = Omit<GameState, 'deck' | 'handHistory' | 'playerSt
   players: ClientPlayer[]
 }
 
-// AI table talk — trash talk, bluffs, compliments, teasing between players
 export interface AIChatMessage {
-  playerId:   string      // who said it
-  playerName: string      // display name
-  message:    string      // the chat message
-  ts:         number      // timestamp
+  playerId:   string
+  playerName: string
+  message:    string
+  ts:         number
 }
 
-// AI error/status notifications shown to the user in-game
 export interface AIStatusPayload {
-  playerId:    string       // which AI had the issue
-  playerName:  string       // display name
+  playerId:    string
+  playerName:  string
   type:        'error' | 'rate_limit' | 'timeout' | 'fallback' | 'circuit_open'
-  message:     string       // human-readable description
+  message:     string
   ts:          number
 }
 
-// AI thinking log entry — sent to watch-mode clients after each AI decision
 export interface AIThinkingEntry {
   playerId:   string
   playerName: string
   model:      AIModel
   action:     PlayerAction
   amount:     number
-  thinking:   string       // the AI's reasoning text
-  phase:      GamePhase    // which betting round
+  thinking:   string
+  phase:      GamePhase
   ts:         number
 }
 
@@ -221,12 +216,11 @@ export interface ServerToClientEvents {
   ai_thinking_log: (entry: AIThinkingEntry) => void
 }
 
-// Turn timer — sent to clients so they can render a countdown
 export interface TurnTimerPayload {
-  playerId:    string   // whose turn it is
-  totalMs:     number   // total time allowed (120000ms)
-  remainingMs: number   // ms remaining right now
-  phase:       'running' | 'warning' | 'expired'  // warning = last 10s
+  playerId:    string
+  totalMs:     number
+  remainingMs: number
+  phase:       'running' | 'warning' | 'expired'
 }
 
 export interface ClientToServerEvents {
@@ -243,47 +237,40 @@ export interface ActionPayload {
   playerId: string
   action:   PlayerAction
   amount?:  number
-  chat?:    string          // optional table talk from AI
+  chat?:    string
 }
 
-// ─── AI Memory & Thinking System ─────────────────────────────────────────────
-
-/** One decision the AI made, with the reasoning behind it */
 export interface AIThought {
   roundNumber: number
-  hand?:       number        // unique per deal (roundNumber repeats after preflop folds)
+  hand?:       number
   phase:       GamePhase
   thinking:    string
-  plan?:       string        // what it intends to do on later streets
+  plan?:       string
   action:      PlayerAction
   amount:      number
 }
 
-/** Post-showdown reflection — what the AI learned from a completed hand */
 export interface AIReflection {
   roundNumber:    number
-  insights:       string[]     // key takeaways from this hand
-  opponentReads:  Record<string, string>  // playerId → observation
-  selfCritique:   string       // what the AI would do differently
+  insights:       string[]
+  opponentReads:  Record<string, string>
+  selfCritique:   string
 }
 
-/** A remembered observation. Repeats strengthen a note instead of duplicating it. */
 export interface MemoryNote {
   text: string
-  hand: number     // hand it was last confirmed on
-  seen: number     // how many times it has been observed
+  hand: number
+  seen: number
 }
 
-/** Per-game memory for a single AI player */
 export interface AIGameMemory {
   thoughts:       AIThought[]
   reflections:    AIReflection[]
-  opponentNotes:  Record<string, MemoryNote[]>  // reads per opponent id
-  strategyNotes:  MemoryNote[]                  // what works at this table
-  selfNotes:      MemoryNote[]                  // its own leaks and corrections
+  opponentNotes:  Record<string, MemoryNote[]>
+  strategyNotes:  MemoryNote[]
+  selfNotes:      MemoryNote[]
 }
 
-/** Sent to client after each showdown */
 export interface AIReflectionPayload {
   reflections: {
     playerId:   string
@@ -295,7 +282,3 @@ export interface AIReflectionPayload {
   }[]
 }
 
-// ─── Permanent (Long-term) Memory ────────────────────────────────────────────
-// Now stored in Neon Postgres via Prisma (see prisma/schema.prisma).
-// Schema: AiPlayerProfile, AiNote, AiGlobalInsight
-// All memory is scoped by (userId, aiModel) for multi-tenant safety.

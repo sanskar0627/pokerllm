@@ -1,34 +1,18 @@
-/**
- * AI Provider catalog — CLIENT-SAFE (no secrets, no server imports).
- *
- * Single source of truth for every supported provider. Adding a provider:
- * add one entry here; if it speaks the OpenAI chat API (`wire: 'openai'`),
- * no new adapter code is needed anywhere else.
- */
+import { AI_META } from '@/lib/aiMeta'
+import { AI_MODELS, type AIModel } from '@/types/poker'
 
-export type ProviderId =
-  | 'claude'
-  | 'chatgpt'
-  | 'grok'
-  | 'gemini'
-  | 'deepseek'
-  | 'groq'
-  | 'mistral'
-  | 'openrouter'
-  | 'ollama'
-  | 'custom'
+export type ProviderId = AIModel | 'openrouter' | 'ollama'
 
-/** Wire protocol used to talk to the provider. */
 export type WireProtocol = 'anthropic' | 'google' | 'openai'
 
 export interface ModelInfo {
   id:          string
   label:       string
   description: string
-  orId?:       string   // this model's id on OpenRouter (must exist there exactly; omit if it has none)
+  orId?:       string
+  effort?:     false
 }
 
-/** How a config's key routes: the provider's official API, or OpenRouter. */
 export type KeyVia = 'official' | 'openrouter'
 
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
@@ -39,22 +23,29 @@ export interface ProviderInfo {
   label:         string
   company:       string
   wire:          WireProtocol
-  accent:        string          // brand color for UI
-  keyHint:       string          // expected key prefix/shape, shown as placeholder
-  docsUrl:       string          // where to create a key
-  baseUrl?:      string          // default endpoint for openai-wire providers
-  requiresKey:   boolean         // ollama typically runs keyless locally
-  allowsBaseUrl: boolean         // user may override the endpoint
+  accent:        string
+  keyHint:       string
+  docsUrl:       string
+  baseUrl?:      string
+  requiresKey:   boolean
+  allowsBaseUrl: boolean
   isCustom?:     boolean
-  playable:      boolean         // can currently be seated at the poker table
-  models:        ModelInfo[]     // curated list; users can always type a custom id
+  playable:      boolean
+  effort?:       boolean
+  tokenParam?:   'max_completion_tokens'
+  models:        ModelInfo[]
+}
+
+const seat = (id: AIModel) => {
+  const { label, company, color } = AI_META[id]
+  return { id, label, company, accent: color, playable: true }
 }
 
 export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   claude: {
-    id: 'claude', label: 'Claude', company: 'Anthropic', wire: 'anthropic',
-    accent: '#D97757', keyHint: 'sk-ant-...', docsUrl: 'https://console.anthropic.com/settings/keys',
-    requiresKey: true, allowsBaseUrl: false, playable: true,
+    ...seat('claude'), wire: 'anthropic',
+    keyHint: 'sk-ant-...', docsUrl: 'https://console.anthropic.com/settings/keys',
+    requiresKey: true, allowsBaseUrl: false,
     models: [
       { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', description: 'Speed and intelligence balance', orId: 'anthropic/claude-sonnet-5.6' },
       { id: 'claude-opus-5-6',   label: 'Claude Opus 5.6',   description: 'Newest Opus, stronger and pricier', orId: 'anthropic/claude-opus-5.6' },
@@ -65,9 +56,9 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     ],
   },
   chatgpt: {
-    id: 'chatgpt', label: 'ChatGPT', company: 'OpenAI', wire: 'openai',
-    accent: '#10A37F', keyHint: 'sk-...', docsUrl: 'https://platform.openai.com/api-keys',
-    requiresKey: true, allowsBaseUrl: false, playable: true,
+    ...seat('chatgpt'), wire: 'openai',
+    keyHint: 'sk-...', docsUrl: 'https://platform.openai.com/api-keys',
+    requiresKey: true, allowsBaseUrl: false, effort: true, tokenParam: 'max_completion_tokens',
     models: [
       { id: 'gpt-6.2-sol',   label: 'GPT-6.2 Sol',   description: 'Efficient all-rounder', orId: 'openai/gpt-6.2-sol' },
       { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', description: 'Top tier, most expensive', orId: 'openai/gpt-6.3-astra' },
@@ -82,10 +73,10 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     ],
   },
   grok: {
-    id: 'grok', label: 'Grok', company: 'xAI', wire: 'openai',
-    accent: '#FF6B35', keyHint: 'xai-...', docsUrl: 'https://console.x.ai',
+    ...seat('grok'), wire: 'openai',
+    keyHint: 'xai-...', docsUrl: 'https://console.x.ai',
     baseUrl: 'https://api.x.ai/v1',
-    requiresKey: true, allowsBaseUrl: false, playable: true,
+    requiresKey: true, allowsBaseUrl: false, effort: true,
     models: [
       { id: 'grok-4.7', label: 'Grok 4.7', description: 'Current flagship', orId: 'x-ai/grok-4.7' },
       { id: 'grok-4.6', label: 'Grok 4.6', description: 'Previous flagship', orId: 'x-ai/grok-4.6' },
@@ -94,54 +85,112 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     ],
   },
   gemini: {
-    id: 'gemini', label: 'Gemini', company: 'Google', wire: 'google',
-    accent: '#8B6CFF', keyHint: 'AIza...', docsUrl: 'https://aistudio.google.com/apikey',
-    requiresKey: true, allowsBaseUrl: false, playable: true,
+    ...seat('gemini'), wire: 'google',
+    keyHint: 'AIza...', docsUrl: 'https://aistudio.google.com/apikey',
+    requiresKey: true, allowsBaseUrl: false, effort: true,
     models: [
-      { id: 'gemini-3.8-flash',       label: 'Gemini 3.8 Flash',      description: 'Most intelligent Flash', orId: 'google/gemini-3.8-flash' },
-      { id: 'gemini-4-argon',         label: 'Gemini 4 Argon',        description: 'Flagship reasoning, pricier', orId: 'google/gemini-4-argon' },
+      { id: 'gemini-helium',          label: 'Gemini Helium',         description: 'Newest, fast and efficient', orId: 'google/gemini-helium' },
+      { id: 'gemini-4-carbon',        label: 'Gemini 4 Carbon',       description: 'Strongest and priciest, paid tier', orId: 'google/gemini-4-carbon' },
+      { id: 'gemini-4-neon',          label: 'Gemini 4 Neon',         description: 'Frontier level, paid tier', orId: 'google/gemini-4-neon' },
+      { id: 'gemini-4-hydrogen',      label: 'Gemini 4 Hydrogen',     description: 'Everyday Gemini 4', orId: 'google/gemini-4-hydrogen' },
+      { id: 'gemini-3.8-flash',       label: 'Gemini 3.8 Flash',      description: 'Previous generation Flash', orId: 'google/gemini-3.8-flash' },
       { id: 'gemini-3.6-flash',       label: 'Gemini 3.6 Flash',      description: 'Older Flash', orId: 'google/gemini-3.6-flash' },
       { id: 'gemini-3.5-flash-lite',  label: 'Gemini 3.5 Flash-Lite', description: 'Low cost', orId: 'google/gemini-3.5-flash-lite' },
       { id: 'gemini-3.1-flash-lite',  label: 'Gemini 3.1 Flash-Lite', description: 'Low cost, older', orId: 'google/gemini-3.1-flash-lite' },
       { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro',        description: 'Reasoning model, preview', orId: 'google/gemini-3.1-pro-preview' },
-      { id: 'gemini-2.5-flash',       label: 'Gemini 2.5 Flash',      description: 'Oldest here, official API only' },
     ],
   },
   deepseek: {
-    id: 'deepseek', label: 'DeepSeek', company: 'DeepSeek', wire: 'openai',
-    accent: '#00B4D8', keyHint: 'sk-...', docsUrl: 'https://platform.deepseek.com/api_keys',
+    ...seat('deepseek'), wire: 'openai',
+    keyHint: 'sk-...', docsUrl: 'https://platform.deepseek.com/api_keys',
     baseUrl: 'https://api.deepseek.com',
-    requiresKey: true, allowsBaseUrl: false, playable: true,
+    requiresKey: true, allowsBaseUrl: false, effort: true,
     models: [
-      { id: 'deepseek-flash',    label: 'DeepSeek Flash',    description: 'Current Flash, V4.1 family', orId: 'deepseek/deepseek-v4.1-flash' },
-      { id: 'deepseek-v4-pro',   label: 'DeepSeek V4 Pro',   description: 'Largest model, deep reasoning', orId: 'deepseek/deepseek-v4-pro' },
-      { id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash', description: 'Fast and cost-efficient', orId: 'deepseek/deepseek-v4-flash' },
+      { id: 'deepseek-flash',  label: 'DeepSeek Flash',  description: 'Current Flash, V4.1 family', orId: 'deepseek/deepseek-v4.1-flash-1214' },
+      { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', description: 'Bigger and pricier', orId: 'deepseek/deepseek-v4-pro-0813' },
     ],
   },
   groq: {
-    id: 'groq', label: 'Groq', company: 'Groq', wire: 'openai',
-    accent: '#F55036', keyHint: 'gsk_...', docsUrl: 'https://console.groq.com/keys',
+    ...seat('groq'), wire: 'openai',
+    keyHint: 'gsk_...', docsUrl: 'https://console.groq.com/keys',
     baseUrl: 'https://api.groq.com/openai/v1',
-    requiresKey: true, allowsBaseUrl: false, playable: true,
+    requiresKey: true, allowsBaseUrl: false,
     models: [
-      { id: 'openai/gpt-oss-120b',     label: 'GPT-OSS 120B',  description: 'Large open OpenAI model', orId: 'openai/gpt-oss-120b' },
-      { id: 'openai/gpt-oss-20b',      label: 'GPT-OSS 20B',   description: 'Smaller and faster', orId: 'openai/gpt-oss-20b' },
-      { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', description: 'Meta open model', orId: 'meta-llama/llama-3.3-70b-instruct' },
-      { id: 'llama-3.1-8b-instant',    label: 'Llama 3.1 8B',  description: 'Small and quick', orId: 'meta-llama/llama-3.1-8b-instruct' },
-      { id: 'qwen/qwen3.8-27b',        label: 'Qwen3.8 27B',   description: 'Alibaba open model', orId: 'qwen/qwen3.8-27b' },
+      { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', description: 'Large open OpenAI model', orId: 'openai/gpt-oss-120b' },
+      { id: 'openai/gpt-oss-20b',  label: 'GPT-OSS 20B',  description: 'Smaller and faster', orId: 'openai/gpt-oss-20b' },
+      { id: 'qwen/qwen3.8-27b',    label: 'Qwen3.8 27B',  description: 'Alibaba open model', orId: 'qwen/qwen3.8-27b' },
     ],
   },
   mistral: {
-    id: 'mistral', label: 'Mistral', company: 'Mistral AI', wire: 'openai',
-    accent: '#FA5F1C', keyHint: 'Your Mistral key', docsUrl: 'https://console.mistral.ai/api-keys',
+    ...seat('mistral'), wire: 'openai',
+    keyHint: 'Your Mistral key', docsUrl: 'https://console.mistral.ai/api-keys',
     baseUrl: 'https://api.mistral.ai/v1',
-    requiresKey: true, allowsBaseUrl: false, playable: false,
+    requiresKey: true, allowsBaseUrl: false, effort: true,
     models: [
-      { id: 'mistral-large-latest', label: 'Mistral Large',   description: 'Tracks the newest Large', orId: 'mistralai/mistral-large-4-0' },
-      { id: 'mistral-small-latest', label: 'Mistral Small',   description: 'Tracks the newest Small', orId: 'mistralai/mistral-small-2603' },
-      { id: 'mistral-large-2512',   label: 'Mistral Large 3', description: 'Pinned snapshot', orId: 'mistralai/mistral-large-2512' },
-      { id: 'ministral-8b-latest',  label: 'Ministral 8B',    description: 'Compact model', orId: 'mistralai/ministral-8b-2512' },
-      { id: 'open-mistral-nemo',    label: 'Mistral Nemo',    description: 'Open-weights 12B', orId: 'mistralai/mistral-nemo' },
+      { id: 'mistral-large-4-0',  label: 'Mistral Large 4', description: 'Current flagship', orId: 'mistralai/mistral-large-4-0' },
+      { id: 'mistral-5-flash',    label: 'Mistral 5 Flash', description: 'Newer and cheaper, preview', orId: 'mistralai/mistral-5-flash' },
+      { id: 'mistral-5-nano',     label: 'Mistral 5 Nano',  description: 'Fast and cheapest, preview', orId: 'mistralai/mistral-5-nano' },
+      { id: 'mistral-small-2603', label: 'Mistral Small 4', description: 'Older small model', orId: 'mistralai/mistral-small-2603', effort: false },
+      { id: 'ministral-14b-2512', label: 'Ministral 3 14B', description: 'Compact model', orId: 'mistralai/ministral-14b-2512', effort: false },
+    ],
+  },
+  qwen: {
+    ...seat('qwen'), wire: 'openai',
+    keyHint: 'sk-...', docsUrl: 'https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/api-key',
+    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    requiresKey: true, allowsBaseUrl: false, effort: true, tokenParam: 'max_completion_tokens',
+    models: [
+      { id: 'qwen4-max',     label: 'Qwen4 Max',     description: 'Current flagship', orId: 'qwen/qwen4-max' },
+      { id: 'qwen4-35b-a3b', label: 'Qwen4 35B',     description: 'Small and very cheap', orId: 'qwen/qwen4-35b-a3b' },
+      { id: 'qwen3.8-max',   label: 'Qwen3.8 Max',   description: 'Previous flagship, pricier', orId: 'qwen/qwen3.8-max-0902' },
+      { id: 'qwen3.8-flash', label: 'Qwen3.8 Flash', description: 'Fast and cheap', orId: 'qwen/qwen3.8-flash' },
+    ],
+  },
+  kimi: {
+    ...seat('kimi'), wire: 'openai',
+    keyHint: 'sk-...', docsUrl: 'https://platform.kimi.ai/console/api-keys',
+    baseUrl: 'https://api.moonshot.ai/v1',
+    requiresKey: true, allowsBaseUrl: false, effort: true, tokenParam: 'max_completion_tokens',
+    models: [
+      { id: 'kimi-k3.1-pro',           label: 'Kimi K3.1 Pro',           description: 'Current flagship', orId: 'moonshotai/kimi-k3.1-pro' },
+      { id: 'kimi-k3.1-pro-highspeed', label: 'Kimi K3.1 Pro Highspeed', description: 'Same model, 2-3x faster' },
+      { id: 'kimi-k3',                 label: 'Kimi K3',                 description: 'Previous flagship', orId: 'moonshotai/kimi-k3' },
+    ],
+  },
+  glm: {
+    ...seat('glm'), wire: 'openai',
+    keyHint: 'Your Z.ai key', docsUrl: 'https://z.ai/manage-apikey/apikey-list',
+    baseUrl: 'https://api.z.ai/api/paas/v4',
+    requiresKey: true, allowsBaseUrl: false, effort: true,
+    models: [
+      { id: 'glm-5.4',        label: 'GLM-5.4',        description: 'Current flagship', orId: 'z-ai/glm-5.4' },
+      { id: 'glm-5.3',        label: 'GLM-5.3',        description: 'Previous flagship', orId: 'z-ai/glm-5.3' },
+      { id: 'glm-5.3-flashx', label: 'GLM-5.3 FlashX', description: 'Mid price', orId: 'z-ai/glm-5.3-flashx' },
+      { id: 'glm-5.3-flash',  label: 'GLM-5.3 Flash',  description: 'Cheapest here', orId: 'z-ai/glm-5.3-flash' },
+    ],
+  },
+  minimax: {
+    ...seat('minimax'), wire: 'openai',
+    keyHint: 'Your MiniMax key', docsUrl: 'https://platform.minimax.io/console/keys',
+    baseUrl: 'https://api.minimax.io/v1',
+    requiresKey: true, allowsBaseUrl: false, effort: true, tokenParam: 'max_completion_tokens',
+    models: [
+      { id: 'MiniMax-M4',           label: 'MiniMax M4',           description: 'Current flagship', orId: 'minimax/minimax-m4' },
+      { id: 'MiniMax-M4-Highspeed', label: 'MiniMax M4 Highspeed', description: 'Same model, faster, double price' },
+      { id: 'MiniMax-M3.1-Flash',   label: 'MiniMax M3.1 Flash',   description: 'Cheap, tunable reasoning', orId: 'minimax/minimax-m3.1-flash' },
+      { id: 'MiniMax-M3',           label: 'MiniMax M3',           description: 'Older release', orId: 'minimax/minimax-m3' },
+    ],
+  },
+  muse: {
+    ...seat('muse'), wire: 'openai',
+    keyHint: 'LLM_...', docsUrl: 'https://dev.meta.ai/',
+    baseUrl: 'https://api.meta.ai/v1',
+    requiresKey: true, allowsBaseUrl: false, effort: true, tokenParam: 'max_completion_tokens',
+    models: [
+      { id: 'muse-spark-1.3',  label: 'Muse Spark 1.3', description: 'Balanced all-rounder', orId: 'meta/muse-spark-1.3' },
+      { id: 'muse-ember-1.1',  label: 'Muse Ember 1.1', description: 'Fast and cheapest', orId: 'meta/muse-ember-1.1' },
+      { id: 'muse-wonder-1.0', label: 'Muse Wonder',    description: 'Strongest and priciest, preview', orId: 'meta/muse-wonder' },
+      { id: 'muse-spark-1.2',  label: 'Muse Spark 1.2', description: 'Previous Spark', orId: 'meta/muse-spark-1.2' },
     ],
   },
   openrouter: {
@@ -150,13 +199,16 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     baseUrl: 'https://openrouter.ai/api/v1',
     requiresKey: true, allowsBaseUrl: false, playable: false,
     models: [
-      { id: 'anthropic/claude-sonnet-5.6', label: 'Claude Sonnet 5.6', description: 'Via OpenRouter' },
-      { id: 'anthropic/claude-opus-5.6',   label: 'Claude Opus 5.6',   description: 'Via OpenRouter' },
-      { id: 'openai/gpt-6.2-sol',          label: 'GPT-6.2 Sol',       description: 'Via OpenRouter' },
-      { id: 'x-ai/grok-4.7',               label: 'Grok 4.7',          description: 'Via OpenRouter' },
-      { id: 'google/gemini-3.8-flash',     label: 'Gemini 3.8 Flash',  description: 'Via OpenRouter' },
-      { id: 'deepseek/deepseek-v4-pro',    label: 'DeepSeek V4 Pro',   description: 'Via OpenRouter' },
-      { id: 'meta-llama/llama-4-scout',    label: 'Llama 4 Scout',     description: 'Via OpenRouter' },
+      { id: 'anthropic/claude-sonnet-5.6',   label: 'Claude Sonnet 5.6', description: 'Via OpenRouter' },
+      { id: 'anthropic/claude-opus-5.6',     label: 'Claude Opus 5.6',   description: 'Via OpenRouter' },
+      { id: 'openai/gpt-6.2-sol',            label: 'GPT-6.2 Sol',       description: 'Via OpenRouter' },
+      { id: 'x-ai/grok-4.7',                 label: 'Grok 4.7',          description: 'Via OpenRouter' },
+      { id: 'google/gemini-helium',          label: 'Gemini Helium',     description: 'Via OpenRouter' },
+      { id: 'deepseek/deepseek-v4-pro-0813', label: 'DeepSeek V4 Pro',   description: 'Via OpenRouter' },
+      { id: 'qwen/qwen4-max',                label: 'Qwen4 Max',         description: 'Via OpenRouter' },
+      { id: 'moonshotai/kimi-k3.1-pro',      label: 'Kimi K3.1 Pro',     description: 'Via OpenRouter' },
+      { id: 'z-ai/glm-5.4',                  label: 'GLM-5.4',           description: 'Via OpenRouter' },
+      { id: 'meta/muse-spark-1.3',           label: 'Muse Spark 1.3',    description: 'Via OpenRouter' },
     ],
   },
   ollama: {
@@ -174,22 +226,21 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     ],
   },
   custom: {
-    id: 'custom', label: 'Other', company: 'Custom Provider', wire: 'openai',
-    accent: '#FFD700', keyHint: 'Your API key', docsUrl: '',
-    requiresKey: true, allowsBaseUrl: true, isCustom: true, playable: true,
-    models: [], // model id is free-form for custom providers
+    ...seat('custom'), label: 'Other', company: 'Custom Provider', wire: 'openai',
+    keyHint: 'Your API key', docsUrl: '',
+    requiresKey: true, allowsBaseUrl: true, isCustom: true,
+    models: [],
   },
 }
 
-export const PROVIDER_LIST = Object.values(PROVIDERS)
+export const PROVIDER_LIST: ProviderInfo[] = [...AI_MODELS.map(id => PROVIDERS[id]), PROVIDERS.openrouter, PROVIDERS.ollama]
 
 export const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[]
 
 export function isProviderId(v: unknown): v is ProviderId {
-  return typeof v === 'string' && v in PROVIDERS
+  return typeof v === 'string' && Object.hasOwn(PROVIDERS, v)
 }
 
-/** Shape returned to the settings UI — never contains key material. */
 export interface ProviderConfigDTO {
   provider:        ProviderId
   slot:            number

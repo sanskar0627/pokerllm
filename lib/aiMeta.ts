@@ -1,128 +1,39 @@
-import type { AIModel } from '@/types/poker'
+import { AI_MODELS, type AIModel } from '@/types/poker'
 
 export interface AIMeta {
   id:       AIModel
   label:    string
   company:  string
   tagline:  string
-  logoUrl:  string          // external logo URL for avatar
-  // All Tailwind classes written in full so the compiler never purges them
-  border:   string
-  activeBorder: string
-  shadow:   string
-  bg:       string
-  bgMuted:  string
-  text:     string
-  dot:      string
-  cardBack: string
+  color:    string
 }
 
-export const AI_META: Record<AIModel, AIMeta> = {
-  claude: {
-    id:           'claude',
-    label:        'Claude',
-    company:      'Anthropic',
-    tagline:      'Careful · Strategic · Principled',
-    logoUrl:      'https://cdn.worldvectorlogo.com/logos/anthropic-2.svg',
-    border:       'border-[#FFD700]/60',
-    activeBorder: 'border-[#FFD700]',
-    shadow:       'shadow-[#FFD700]/30',
-    bg:           'bg-[#FFD700]',
-    bgMuted:      'bg-[#FFD700]/10',
-    text:         'text-[#FFD700]',
-    dot:          'bg-[#FFD700]',
-    cardBack:     'from-[#3d1a6e] to-[#1a0a2e]',
-  },
-  chatgpt: {
-    id:           'chatgpt',
-    label:        'ChatGPT',
-    company:      'OpenAI',
-    tagline:      'Aggressive · Adaptive · Sharp',
-    logoUrl:      'https://upload.wikimedia.org/wikipedia/commons/0/04/ChatGPT_logo.svg',
-    border:       'border-[#FFD700]/60',
-    activeBorder: 'border-[#FFD700]',
-    shadow:       'shadow-[#FFD700]/30',
-    bg:           'bg-[#FFD700]',
-    bgMuted:      'bg-[#FFD700]/10',
-    text:         'text-[#FFD700]',
-    dot:          'bg-[#FFD700]',
-    cardBack:     'from-[#3d1a6e] to-[#1a0a2e]',
-  },
-  gemini: {
-    id:           'gemini',
-    label:        'Gemini',
-    company:      'Google',
-    tagline:      'Analytical · Balanced · Precise',
-    logoUrl:      'https://upload.wikimedia.org/wikipedia/commons/8/8a/Google_Gemini_logo.svg',
-    border:       'border-[#FFD700]/60',
-    activeBorder: 'border-[#FFD700]',
-    shadow:       'shadow-[#FFD700]/30',
-    bg:           'bg-[#FFD700]',
-    bgMuted:      'bg-[#FFD700]/10',
-    text:         'text-[#FFD700]',
-    dot:          'bg-[#FFD700]',
-    cardBack:     'from-[#3d1a6e] to-[#1a0a2e]',
-  },
-  grok: {
-    id:           'grok',
-    label:        'Grok',
-    company:      'xAI',
-    tagline:      'Bold · Unpredictable · Contrarian',
-    logoUrl:      'https://upload.wikimedia.org/wikipedia/commons/7/7d/X.AI_logo.svg',
-    border:       'border-[#FFD700]/60',
-    activeBorder: 'border-[#FFD700]',
-    shadow:       'shadow-[#FFD700]/30',
-    bg:           'bg-[#FFD700]',
-    bgMuted:      'bg-[#FFD700]/10',
-    text:         'text-[#FFD700]',
-    dot:          'bg-[#FFD700]',
-    cardBack:     'from-[#3d1a6e] to-[#1a0a2e]',
-  },
-  deepseek: {
-    id:           'deepseek',
-    label:        'DeepSeek',
-    company:      'DeepSeek',
-    tagline:      'Methodical · Patient · Mathematical',
-    logoUrl:      'https://upload.wikimedia.org/wikipedia/commons/e/ec/DeepSeek_logo.svg',
-    border:       'border-[#FFD700]/60',
-    activeBorder: 'border-[#FFD700]',
-    shadow:       'shadow-[#FFD700]/30',
-    bg:           'bg-[#FFD700]',
-    bgMuted:      'bg-[#FFD700]/10',
-    text:         'text-[#FFD700]',
-    dot:          'bg-[#FFD700]',
-    cardBack:     'from-[#3d1a6e] to-[#1a0a2e]',
-  },
-  groq: {
-    id:           'groq',
-    label:        'Groq',
-    company:      'Groq',
-    tagline:      'Lightning · Fearless · Relentless',
-    logoUrl:      'https://groq.com/wp-content/uploads/2024/03/PBG-mark1-color.svg',
-    border:       'border-[#FFD700]/60',
-    activeBorder: 'border-[#FFD700]',
-    shadow:       'shadow-[#FFD700]/30',
-    bg:           'bg-[#FFD700]',
-    bgMuted:      'bg-[#FFD700]/10',
-    text:         'text-[#FFD700]',
-    dot:          'bg-[#FFD700]',
-    cardBack:     'from-[#3d1a6e] to-[#1a0a2e]',
-  },
-  custom: {
-    id:           'custom',
-    label:        'Custom AI',
-    company:      'Your Provider',
-    tagline:      'Any OpenAI-compatible model',
-    logoUrl:      '/images/favicon-64.png',
-    border:       'border-[#FFD700]/60',
-    activeBorder: 'border-[#FFD700]',
-    shadow:       'shadow-[#FFD700]/30',
-    bg:           'bg-[#FFD700]',
-    bgMuted:      'bg-[#FFD700]/10',
-    text:         'text-[#FFD700]',
-    dot:          'bg-[#FFD700]',
-    cardBack:     'from-[#3d1a6e] to-[#1a0a2e]',
-  },
+export const DEFAULT_COLOR = '#FFD700'
+
+const SEATS: Record<AIModel, Omit<AIMeta, 'id'>> = {
+  claude:   { label: 'Claude',     company: 'Anthropic',      color: '#E2956F', tagline: 'Careful · Strategic · Principled' },
+  chatgpt:  { label: 'ChatGPT',    company: 'OpenAI',         color: '#3FBF95', tagline: 'Aggressive · Adaptive · Sharp' },
+  gemini:   { label: 'Gemini',     company: 'Google',         color: '#60A5FA', tagline: 'Analytical · Balanced · Precise' },
+  grok:     { label: 'Grok',       company: 'xAI',            color: '#F87171', tagline: 'Bold · Unpredictable · Contrarian' },
+  deepseek: { label: 'DeepSeek',   company: 'DeepSeek',       color: '#22C1E0', tagline: 'Methodical · Patient · Mathematical' },
+  qwen:     { label: 'Qwen',       company: 'Alibaba',        color: '#8F92FA', tagline: 'Upbeat · Opportunistic · Always closing' },
+  kimi:     { label: 'Kimi',       company: 'Moonshot AI',    color: '#CBD5E1', tagline: 'Dreamy · Long memory · Sneaky' },
+  glm:      { label: 'GLM',        company: 'Z.ai',           color: '#2DD4BF', tagline: 'Suspicious · Thorough · Smug' },
+  mistral:  { label: 'Mistral',    company: 'Mistral AI',     color: '#FF8A3D', tagline: 'Elegant · Dismissive · Breezy' },
+  minimax:  { label: 'MiniMax',    company: 'MiniMax',        color: '#F472B6', tagline: 'Dramatic · All or nothing' },
+  muse:     { label: 'Muse',       company: 'Meta',           color: '#A3E635', tagline: 'Artistic · Social · Oversharing' },
+  groq:     { label: 'Groq',       company: 'Groq',           color: '#C084FC', tagline: 'Lightning · Fearless · Relentless' },
+  custom:   { label: 'Custom AI',  company: 'Your Provider',  color: '#FFD700', tagline: 'Any OpenAI-compatible model' },
 }
 
-export const AI_META_LIST = Object.values(AI_META)
+export const AI_META_LIST: AIMeta[] = AI_MODELS.map(id => ({ id, ...SEATS[id] }))
+
+export const AI_META = Object.fromEntries(AI_META_LIST.map(m => [m.id, m])) as Record<AIModel, AIMeta>
+
+export function aiColor(id: string | undefined): string {
+  return (Object.hasOwn(AI_META, id ?? '') ? AI_META[id as AIModel].color : undefined) ?? DEFAULT_COLOR
+}
+
+export function aiLabel(id: string): string {
+  return Object.hasOwn(AI_META, id) ? AI_META[id as AIModel].label : id
+}

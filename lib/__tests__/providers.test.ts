@@ -19,8 +19,6 @@ afterEach(() => {
   g.prisma = savedPrisma
 })
 
-// ─── SSRF ────────────────────────────────────────────────────────────────────
-
 const LOCAL = [
   'localhost', 'localhost.', 'app.localhost', 'db.internal', 'nas.local', 'redis', 'postgres.',
   '127.0.0.1', '127.9.9.9', '127.1', '2130706433', '0x7f.1', '0.0.0.0', '10.1.2.3', '172.16.0.1', '172.31.255.1',
@@ -55,8 +53,6 @@ test('development allows local hosts for local-capable providers only', () => {
   for (const h of ALWAYS_BLOCKED) assert.equal(sanitizeBaseUrl(`https://${h}/`, true).ok, false, h)
 })
 
-// ─── Key validation ──────────────────────────────────────────────────────────
-
 function mockFetch(reply: (url: string) => Response): { url: string; init?: RequestInit }[] {
   const calls: { url: string; init?: RequestInit }[] = []
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
@@ -74,7 +70,7 @@ test('validation re-checks saved endpoints and never follows redirects', async (
   assert.equal((await validateProviderKey('ollama', 'k', null, 'm')).ok, false)
   assert.equal(calls.length, 0)
 
-  assert.equal((await validateProviderKey('custom', 'k', 'https://api.example.com/v1', 'm')).ok, false)
+  assert.equal((await validateProviderKey('grok', 'k', null, 'm')).ok, false)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].init?.redirect, 'manual')
 })
@@ -93,8 +89,6 @@ test('Claude and Gemini models are checked by id', async () => {
     assert.equal((await validateProviderKey(p, 'k', null, 'any')).ok, true)
   }
 })
-
-// ─── Runtime credential cache ────────────────────────────────────────────────
 
 function mockTable(userId: string) {
   env.AI_KEY_ENCRYPTION_SECRET ??= Buffer.alloc(32, 7).toString('base64')
@@ -140,8 +134,6 @@ test('picking another model clears an "invalid" caused by the old one', async ()
   assert.equal(t.row.status, 'unverified')
 })
 
-// ─── Catalog ─────────────────────────────────────────────────────────────────
-
 test('catalog ids are unique and OpenRouter ids are well formed', () => {
   const orId = /^[a-z0-9-]+\/[a-z0-9][a-z0-9.-]*$/
   for (const p of PROVIDER_LIST) {
@@ -150,7 +142,6 @@ test('catalog ids are unique and OpenRouter ids are well formed', () => {
     for (const m of p.models) {
       if (m.orId !== undefined) assert.match(m.orId, orId)
       if (p.id === 'openrouter') assert.match(m.id, orId)
-      // OpenRouter writes Claude versions with a dot, Anthropic with a dash
       if (p.id === 'claude') assert.match(m.orId ?? '', /^anthropic\/claude-[a-z]+-\d+\.\d+$/)
     }
     assert.ok(p.isCustom || ids.length > 0, p.id)

@@ -1,7 +1,5 @@
-// Kept apart from LLMSelector so the game table and settings page can draw a
-// logo without pulling framer-motion and the provider catalog into their bundle.
-
-// ─── Custom Inline SVGs for AI Models ─────────────────────────────────────────
+import type { ReactNode } from 'react'
+import type { AIModel } from '@/types/poker'
 
 const ClaudeLogo = ({ className = "w-7 h-7" }: { className?: string }) => (
   <svg className={className} fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
@@ -50,13 +48,28 @@ const CustomLogo = ({ className = "w-6 h-6" }: { className?: string }) => (
   </svg>
 )
 
+const mark = (shape: ReactNode) => function Mark({ className = "w-7 h-7" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" xmlns="http://www.w3.org/2000/svg">
+      {shape}
+    </svg>
+  )
+}
+
+const LOGOS: Record<AIModel, (props: { className?: string }) => ReactNode> = {
+  claude: ClaudeLogo, chatgpt: ChatGPTLogo, gemini: GeminiLogo, grok: GrokLogo, deepseek: DeepSeekLogo, groq: GroqLogo, custom: CustomLogo,
+  qwen: mark(<><rect x="4" y="4" width="14" height="14" rx="4" /><path d="m13 13 7 7" /></>),
+  kimi: mark(<><path d="M5 4v16M14 6 5 13M9 10l7 10" /><circle cx="19" cy="6" r="1.5" fill="currentColor" /></>),
+  glm: mark(<><rect x="4" y="15" width="16" height="5" rx="1" /><rect x="6" y="9.5" width="12" height="5.5" rx="1" /><rect x="8" y="4" width="8" height="5.5" rx="1" /></>),
+  mistral: mark(<path d="M3 8h11a2.5 2.5 0 1 0-2.5-2.5M3 12h16M3 16h13a2.5 2.5 0 1 1-2.5 2.5" />),
+  minimax: mark(<><path d="M5 14v6M12 10v10M19 4v16" /><path d="M3 9l6-5M9 4H5.5M9 4v3.5" /></>),
+  muse: mark(<><path d="M4 19c0-7 1-13 3-13s3 9 5 9 3-9 5-9 3 6 3 13" /><circle cx="12" cy="20" r="1" fill="currentColor" /></>),
+}
+
+export const hasLogo = (id: string): id is AIModel => Object.hasOwn(LOGOS, id)
+
 export function ModelLogo({ id, className }: { id: string; className?: string }) {
-  if (id === 'claude') return <ClaudeLogo className={className} />
-  if (id === 'chatgpt') return <ChatGPTLogo className={className} />
-  if (id === 'gemini') return <GeminiLogo className={className} />
-  if (id === 'grok') return <GrokLogo className={className} />
-  if (id === 'deepseek') return <DeepSeekLogo className={className} />
-  if (id === 'groq') return <GroqLogo className={className} />
-  if (id === 'custom') return <CustomLogo className={className} />
-  return null
+  if (!hasLogo(id)) return null
+  const Logo = LOGOS[id]
+  return <Logo className={className} />
 }
