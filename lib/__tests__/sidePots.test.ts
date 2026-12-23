@@ -1,14 +1,8 @@
-/**
- * Side pot calculation tests.
- * Run: bun test
- */
-
 import { test } from 'node:test'
 import nodeAssert from 'node:assert/strict'
 import { determineWinners } from '../handEvaluator'
 import type { GameState, Player, Card } from '../../types/poker'
 
-// Helper: build a minimal GameState for testing showdown
 function makeState(players: Partial<Player>[], communityCards: Card[], pot: number): GameState {
   return {
     id: 'test',
@@ -45,7 +39,6 @@ function makeState(players: Partial<Player>[], communityCards: Card[], pot: numb
   } as unknown as GameState
 }
 
-// Board that doesn't accidentally create straights/flushes for test hands
 const BOARD: Card[] = [
   { rank: '2', suit: 'hearts' },
   { rank: '5', suit: 'diamonds' },
@@ -67,9 +60,7 @@ function assert(condition: boolean, msg: string) {
   }
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
 console.log('\n═══ Test 1: 2 Players, No Side Pot ═══')
-// Both bet 1000 each. Total pot = 2000. Winner gets all.
 {
   const state = makeState([
     { id: 'A', cards: [{ rank: 'A', suit: 'spades' }, { rank: 'A', suit: 'diamonds' }], totalBet: 1000, stack: 0 },
@@ -82,14 +73,7 @@ console.log('\n═══ Test 1: 2 Players, No Side Pot ═══')
   assert(result[0].amount === 2000, `Winner gets full pot 2000 (got ${result[0].amount})`)
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
 console.log('\n═══ Test 2: 3 Players, 1 All-In Short Stack ═══')
-// Player A: all-in 500, Player B: bet 2000, Player C: bet 2000
-// Total pot = 4500
-// Main pot = 500 × 3 = 1500 (A, B, C eligible)
-// Side pot = 1500 × 2 = 3000 (B, C only)
-// Player A has best hand (pair of aces) → wins main pot only
-// Player B has pair of queens → wins side pot
 {
   const state = makeState([
     { id: 'A', cards: [{ rank: 'A', suit: 'spades' }, { rank: 'A', suit: 'diamonds' }], totalBet: 500, stack: 0 },
@@ -112,13 +96,7 @@ console.log('\n═══ Test 2: 3 Players, 1 All-In Short Stack ═══')
   assert(totalDistributed === 4500, `Total distributed equals pot: ${totalDistributed} === 4500`)
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
 console.log('\n═══ Test 3: 3 Players, 2 All-Ins at Different Levels ═══')
-// Player A: all-in 300, Player B: all-in 800, Player C: bet 800
-// Total pot = 1900
-// Main pot = 300 × 3 = 900 (A, B, C)
-// Side pot = 500 × 2 = 1000 (B, C)
-// Player A has pair of aces (best), B has pair of queens (second), C has nothing
 {
   const state = makeState([
     { id: 'A', cards: [{ rank: 'A', suit: 'spades' }, { rank: 'A', suit: 'clubs' }], totalBet: 300, stack: 0 },
@@ -139,13 +117,7 @@ console.log('\n═══ Test 3: 3 Players, 2 All-Ins at Different Levels ══
   assert(totalDistributed === 1900, `Total distributed equals pot: ${totalDistributed} === 1900`)
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
 console.log('\n═══ Test 4: Player Folds But Contributed Chips ═══')
-// Player A: bet 500, FOLDED. Player B: bet 1000. Player C: bet 1000.
-// Total pot = 2500
-// Main pot = 500 × 3 = 1500 (B, C eligible — A folded)
-// Side pot = 500 × 2 = 1000 (B, C)
-// Player C has pair of aces (best among non-folded)
 {
   const state = makeState([
     { id: 'A', cards: [{ rank: 'A', suit: 'spades' }, { rank: 'A', suit: 'clubs' }], totalBet: 500, stack: 500, folded: true },
@@ -161,12 +133,7 @@ console.log('\n═══ Test 4: Player Folds But Contributed Chips ═══')
   assert(cWin?.amount === 2500, `C gets entire pot 2500 (got ${cWin?.amount})`)
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
 console.log('\n═══ Test 5: Split Pot (Tie) Within a Side Pot ═══')
-// Player A: all-in 500. Player B: bet 1500. Player C: bet 1500.
-// B and C have identical hands (same rank cards, different suits)
-// Main pot = 500 × 3 = 1500 → A wins (pair of aces, best hand)
-// Side pot = 1000 × 2 = 2000 → B and C split (tied with pair of 10s)
 {
   const state = makeState([
     { id: 'A', cards: [{ rank: 'A', suit: 'spades' }, { rank: 'A', suit: 'diamonds' }], totalBet: 500, stack: 0 },
@@ -187,9 +154,7 @@ console.log('\n═══ Test 5: Split Pot (Tie) Within a Side Pot ═══')
   assert(totalDistributed === 3500, `Total distributed equals pot: ${totalDistributed} === 3500`)
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
 console.log('\n═══ Test 6: Everyone Folds Except One (No Showdown) ═══')
-// Only one contender left. They get the full pot.
 {
   const state = makeState([
     { id: 'A', cards: [{ rank: '2', suit: 'spades' }, { rank: '3', suit: 'spades' }], totalBet: 500, folded: true },
@@ -203,14 +168,7 @@ console.log('\n═══ Test 6: Everyone Folds Except One (No Showdown) ══�
   assert(result[0].amount === 1500, `Gets full pot 1500 (got ${result[0].amount})`)
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
 console.log('\n═══ Test 7: 4 Players, 2 All-Ins + 2 Active ═══')
-// A: all-in 200, B: all-in 600, C: bet 1500, D: bet 1500
-// Total pot = 3800
-// Main pot  = 200 × 4 = 800  (A, B, C, D)
-// Side 1    = 400 × 3 = 1200 (B, C, D)  — 600-200=400 per player, 3 contributed
-// Side 2    = 900 × 2 = 1800 (C, D)     — 1500-600=900, only C and D
-// A has pair of aces (best), D has pair of queens (second best), B and C have trash
 {
   const state = makeState([
     { id: 'A', cards: [{ rank: 'A', suit: 'spades' }, { rank: 'A', suit: 'clubs' }], totalBet: 200, stack: 0 },

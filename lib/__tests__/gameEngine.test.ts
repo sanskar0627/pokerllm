@@ -15,7 +15,6 @@ const award = (s: GameState): GameState => {
 }
 
 test('an all-in player is never asked to act again', () => {
-  // claude (short) shoves, the two deep stacks call and keep betting
   let s = dealHoleCards(table([1000, 10_000, 10_000]))
   assert.equal(turn(s), 'claude')
   s = processAction(s, 'claude', 'raise', 1000)
@@ -43,7 +42,7 @@ test('heads-up blinds that put someone all-in run straight to showdown', () => {
   const s = dealHoleCards(table([10_000, 50]))
   assert.equal(s.phase, 'showdown')
   assert.equal(s.communityCards.length, 5)
-  assert.equal(s.pot, 100) // the uncalled half of the small blind goes back
+  assert.equal(s.pot, 100)
   assert.equal(chips(s), 10_050)
 })
 
@@ -66,7 +65,7 @@ test('a short all-in does not let earlier actors re-raise', () => {
   let s = dealHoleCards(table([10_000, 10_000, 1500]))
   s = processAction(s, 'claude', 'raise', 1000)
   s = processAction(s, 'chatgpt', 'call')
-  s = processAction(s, 'gemini', 'raise', 1500) // +500, needs +800 to reopen
+  s = processAction(s, 'gemini', 'raise', 1500)
   assert.equal(turn(s), 'claude')
   assert.throws(() => processAction(s, 'claude', 'raise', 5000), /call or fold/i)
   assert.equal(processAction(s, 'claude', 'call').players[0].totalBet, 1500)

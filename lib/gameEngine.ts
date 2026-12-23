@@ -1,15 +1,15 @@
 import type {
   Card, Suit, Rank, GameState, Player, PlayerAction,
   CreateGameOptions, ClientGameState, ClientPlayer, AIModel,
-  HandSummary, PlayerStats, LegalActions
+  HandSummary, PlayerStats, LegalActions, ActionLog
 } from '@/types/poker'
+import { aiLabel } from '@/lib/aiMeta'
 import { getBestHand } from '@/lib/handEvaluator'
 import { classifyMade } from '@/lib/pokerMath'
 
 const SUITS: Suit[] = ['hearts', 'diamonds', 'clubs', 'spades']
 const RANKS: Rank[] = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A']
 
-/** Numeric value for a rank (2=2 … A=14) — used for initial dealer draw */
 function rankValue(r: Rank): number {
   if (r === 'A') return 14
   if (r === 'K') return 13
@@ -17,8 +17,6 @@ function rankValue(r: Rank): number {
   if (r === 'J') return 11
   return parseInt(r, 10)
 }
-
-// ─── Deck ────────────────────────────────────────────────────────────────────
 
 export function createDeck(): Card[] {
   const deck: Card[] = []
@@ -32,7 +30,6 @@ export function createDeck(): Card[] {
 
 export function shuffleDeck(deck: Card[]): Card[] {
   const d = [...deck]
-  // Cryptographically secure Fisher-Yates shuffle
   const rng = new Uint32Array(d.length)
   crypto.getRandomValues(rng)
   for (let i = d.length - 1; i > 0; i--) {
@@ -42,16 +39,11 @@ export function shuffleDeck(deck: Card[]): Card[] {
   return d
 }
 
-const AI_NAMES: Record<AIModel, string> = {
-  claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', grok: 'Grok',
-  deepseek: 'DeepSeek', groq: 'Groq', custom: 'Custom AI',
-}
-
 function emptyStats(startingStack: number): PlayerStats {
   return {
     handsPlayed: 0, vpipHands: 0, folds: 0, calls: 0, raises: 0,
     checks: 0, preflopRaises: 0, preflopRaiseHands: 0, showdowns: 0, showdownWins: 0, wins: 0, totalBet: 0,
-    foldToRaise: 0, facedRaise: 0,
+    foldToRaise: 0, facedRaise: 0, shoveHands: 0, facedShove: 0, foldedToShove: 0,
     startingStack, stackHistory: [],
     biggestWin: 0, biggestLoss: 0,
     currentStreak: 0, longestWinStreak: 0, longestLoseStreak: 0,
@@ -63,17 +55,14 @@ function emptyStats(startingStack: number): PlayerStats {
   }
 }
 
-// ─── Game creation ───────────────────────────────────────────────────────────
-
 export function createGame(opts: CreateGameOptions, gameId: string, userId: string = ''): GameState {
   const players: Player[] = []
   let seatIndex = 0
 
-  // Add AI players
   for (const model of opts.selectedAIs) {
     players.push({
       id:        model,
-      name:      AI_NAMES[model as AIModel] ?? model,
+      name:      aiLabel(model),
       stack:     opts.startingStack,
       cards:     [],
       bet:       0,
@@ -87,7 +76,6 @@ export function createGame(opts: CreateGameOptions, gameId: string, userId: stri
     })
   }
 
-  // Add human player if not watch-only
   if (!opts.watchOnly && opts.humanPlayerName) {
     players.push({
       id:        `human_${gameId}`,
@@ -106,17 +94,12 @@ export function createGame(opts: CreateGameOptions, gameId: string, userId: stri
 
   const now = Date.now()
 
-  // ── Random dealer assignment by card draw ──────────────────────────
-  // Deal one card to each player from a shuffled deck. Highest card = dealer.
   const drawDeck = shuffleDeck(createDeck())
   const draws = players.map((p, i) => ({ idx: i, card: drawDeck[i] }))
-  // Sort descending by rank value (ties broken by random shuffle order)
   draws.sort((a, b) => rankValue(b.card.rank) - rankValue(a.card.rank))
 
-  const dealerIdx = draws[0].idx                                              // highest card
+  const dealerIdx = draws[0].idx
 
-  // Heads-up (2 players): Dealer = SB, other = BB
-  // 3+ players: SB = left of dealer, BB = left of SB
   let smallBlindIdx: number
   let bigBlindIdx: number
   if (players.length === 2) {
@@ -136,7 +119,7 @@ export function createGame(opts: CreateGameOptions, gameId: string, userId: stri
     watchOnly:      opts.watchOnly,
     phase:          'waiting',
     players,
-    deck:           shuffleDeck(createDeck()),   // fresh deck (draw deck discarded)
+    deck:           shuffleDeck(createDeck()),
     communityCards: [],
     pot:            0,
     currentBet:     0,
@@ -156,18 +139,18 @@ export function createGame(opts: CreateGameOptions, gameId: string, userId: stri
   }
 }
 
-/** Simple next-seat helper for initial setup (all players active) */
 function getNextSeatIdx(players: Player[], fromIdx: number): number {
   return (fromIdx + 1) % players.length
 }
 
-// ─── Deal hole cards + post blinds ───────────────────────────────────────────
-
 export function dealHoleCards(state: GameState): GameState {
+  return runOutBoard(dealHand(state))
+}
+
+export function dealHand(state: GameState): GameState {
   let deck = [...state.deck]
   const players = state.players.map(p => ({ ...p, cards: [] as Card[] }))
 
-  // Deal 2 cards to each active player
   for (let i = 0; i < 2; i++) {
     for (const p of players) {
       if (p.isActive) {
@@ -177,13 +160,13 @@ export function dealHoleCards(state: GameState): GameState {
     }
   }
 
-  // Post small blind
   const sbIdx = state.smallBlindIdx
   const bbIdx = state.bigBlindIdx
-  const sb = Math.min(state.smallBlind, players[sbIdx].stack)
+  const sbSeated = players[sbIdx].isActive && sbIdx !== bbIdx
+  const sb = sbSeated ? Math.min(state.smallBlind, players[sbIdx].stack) : 0
   const bb = Math.min(state.bigBlind,   players[bbIdx].stack)
 
-  players[sbIdx] = {
+  if (sbSeated) players[sbIdx] = {
     ...players[sbIdx],
     stack:    players[sbIdx].stack - sb,
     bet:      sb,
@@ -204,23 +187,19 @@ export function dealHoleCards(state: GameState): GameState {
     players,
     deck,
     pot:            sb + bb,
-    // A short big blind still leaves the full blind to call
     currentBet:     state.bigBlind,
-    lastRaiseSize:  state.bigBlind,   // min raise = 1 BB at start of hand
+    lastRaiseSize:  state.bigBlind,
     currentTurnIdx: getNextActivePlayerIdx({ ...state, players }, bbIdx),
     lastActionAt:   now,
     log: [
       ...state.log,
-      { playerId: players[sbIdx].id, action: 'post_sb' as const, amount: sb, total: sb, phase: 'preflop', ts: now },
+      ...(sbSeated ? [{ playerId: players[sbIdx].id, action: 'post_sb' as const, amount: sb, total: sb, phase: 'preflop' as const, ts: now }] : []),
       { playerId: players[bbIdx].id, action: 'post_bb' as const, amount: bb, total: bb, phase: 'preflop', ts: now },
     ],
   }
 
-  // Blinds can put players all-in with nobody left to bet: run it out now
   return isBettingRoundOver(dealt) ? finishStreet(dealt) : dealt
 }
-
-// ─── Community cards ──────────────────────────────────────────────────────────
 
 export function dealCommunityCards(state: GameState, count: number): GameState {
   const newCards = state.deck.slice(0, count)
@@ -231,20 +210,17 @@ export function dealCommunityCards(state: GameState, count: number): GameState {
   }
 }
 
-// ─── Phase advancement ────────────────────────────────────────────────────────
-
 export function advancePhase(state: GameState): GameState {
   const { phase } = state
 
-  // Reset bets and action flags for new street
   const players = state.players.map(p => ({ ...p, bet: 0, hasActed: false }))
-  const firstIdx = getNextActivePlayerIdx({ ...state, players }, state.dealerIdx)
+  const firstIdx = state.runout ? NOBODY : getNextActivePlayerIdx({ ...state, players }, state.dealerIdx)
 
   let next = {
     ...state,
     players,
     currentBet:     0,
-    lastRaiseSize:  state.bigBlind,   // reset min raise to 1 BB each street
+    lastRaiseSize:  state.bigBlind,
     currentTurnIdx: firstIdx,
     lastActionAt:   Date.now(),
   }
@@ -262,18 +238,20 @@ export function advancePhase(state: GameState): GameState {
   return next
 }
 
-/** Close the current street, running out the board when betting is over. */
+const NOBODY = -1
+
 function finishStreet(state: GameState): GameState {
-  let next = advancePhase(returnUncalledBet(state))
-  while (next.phase !== 'showdown' && shouldAutoAdvance(next)) next = advancePhase(next)
+  const closed = returnUncalledBet(state)
+  if (closed.phase === 'river' || !shouldAutoAdvance(closed)) return advancePhase(closed)
+  return { ...closed, runout: true, currentTurnIdx: NOBODY, currentBet: Math.max(...closed.players.map(p => p.bet)) }
+}
+
+export function runOutBoard(state: GameState): GameState {
+  let next = state
+  while (next.runout && next.phase !== 'showdown') next = advancePhase(next)
   return next
 }
 
-/**
- * Give back the part of the biggest bet nobody could match. Left in the pot it
- * would become a "side pot" with one entrant, and the loser of an all-in would
- * be announced as a winner of their own chips.
- */
 function returnUncalledBet(state: GameState): GameState {
   const byBet = state.players.filter(p => p.isActive).sort((a, b) => b.totalBet - a.totalBet)
   const top = byBet[0]
@@ -288,9 +266,6 @@ function returnUncalledBet(state: GameState): GameState {
   }
 }
 
-// ─── Legal actions ────────────────────────────────────────────────────────────
-
-/** What a player may do right now. Shared by the server, the AI prompt and the UI. */
 export function getLegalActions(
   state: Pick<GameState, 'currentBet' | 'lastRaiseSize' | 'bigBlind'> & {
     players: Pick<Player, 'id' | 'stack' | 'bet' | 'folded' | 'isActive' | 'hasActed'>[]
@@ -302,8 +277,6 @@ export function getLegalActions(
 
   const owed = Math.max(0, state.currentBet - p.bet)
   const maxRaiseTo = p.stack + p.bet
-  // hasActed is still set on our turn only when short all-ins brought the action
-  // back. That does not reopen the betting unless together they add a full raise.
   const someoneCanRespond = state.players.some(q => q.id !== p.id && q.isActive && !q.folded && q.stack > 0)
   return {
     callAmount: Math.min(owed, p.stack),
@@ -315,9 +288,11 @@ export function getLegalActions(
   }
 }
 
-// ─── Action processing ────────────────────────────────────────────────────────
+export function processAction(state: GameState, playerId: string, action: PlayerAction, amount?: number): GameState {
+  return runOutBoard(playAction(state, playerId, action, amount))
+}
 
-export function processAction(
+export function playAction(
   state: GameState,
   playerId: string,
   action: PlayerAction,
@@ -338,20 +313,16 @@ export function processAction(
   const legal = getLegalActions(state, playerId)
   let logged = action
 
-  // Shoving for no more than the call is just a call
   if (action === 'raise' && !(legal.maxRaiseTo > currentBet) && legal.canCall) logged = action = 'call'
-  // Calling nothing is a check
   if (action === 'call' && legal.canCheck) logged = action = 'check'
 
   if (action === 'fold') {
     players[playerIdx] = { ...player, folded: true, hasActed: true }
-
   } else if (action === 'check') {
     if (!legal.canCheck) {
       throw new Error('Cannot check — there is a bet to call')
     }
     players[playerIdx] = { ...player, hasActed: true }
-
   } else if (action === 'call') {
     const owed = legal.callAmount
     players[playerIdx] = {
@@ -363,10 +334,7 @@ export function processAction(
     }
     pot += owed
     chipsMoved = owed
-
   } else if (action === 'raise') {
-    // Validate here, not only in the UI: a raise at or below the current bet
-    // would make `owed` negative and mint chips.
     const raiseTotal = Math.min(amount ?? legal.minRaiseTo, legal.maxRaiseTo)
     if (!Number.isInteger(raiseTotal) || raiseTotal <= currentBet) {
       throw new Error('Raise must be greater than the current bet')
@@ -391,34 +359,24 @@ export function processAction(
     const newBet = players[playerIdx].bet
     const raiseIncrement = newBet - currentBet
 
-    // ── Short all-in rule: a raise only re-opens action if it meets the
-    //    minimum raise size. A short all-in (player goes all-in for less
-    //    than a full raise) does NOT reopen betting for players who have
-    //    already acted. This prevents exploiting short stacks to create
-    //    extra betting rounds.
     const isFullRaise = raiseIncrement >= state.lastRaiseSize
     currentBet = newBet
 
     if (isFullRaise) {
-      // Full raise: update min raise size and reopen action for everyone
       lastRaiseSize = raiseIncrement
       players = players.map((p, i) =>
         i === playerIdx ? p : { ...p, hasActed: p.folded || !p.isActive ? p.hasActed : false }
       )
     }
-    // Short all-in: currentBet increases but action does NOT reopen
   }
 
-  // amount = chips added by this action, total = the player's bet after it
   const newLog = [
     ...state.log,
     { playerId, action: logged, amount: chipsMoved, total: players[playerIdx].bet, phase: state.phase, ts: now },
   ]
 
-  // Count active (non-folded) players
   const activePlayers = players.filter(p => p.isActive && !p.folded)
 
-  // Only one player left — jump to showdown
   if (activePlayers.length === 1) {
     return {
       ...returnUncalledBet({ ...state, players, pot }),
@@ -453,9 +411,6 @@ export function processAction(
   return nextState
 }
 
-// ─── Turn helpers ─────────────────────────────────────────────────────────────
-
-/** Next player who can still act. All-in players are skipped: they have no decision left. */
 export function getNextActivePlayerIdx(state: GameState, fromIdx: number): number {
   const len = state.players.length
   for (let i = 1; i <= len; i++) {
@@ -469,36 +424,39 @@ export function getNextActivePlayerIdx(state: GameState, fromIdx: number): numbe
 export function isBettingRoundOver(state: GameState): boolean {
   const live = state.players.filter(p => p.isActive && !p.folded)
   const canAct = live.filter(p => p.stack > 0)
-  // One player with chips against all-ins: done once they match the biggest shove
   if (canAct.length === 1) {
     return live.every(p => p === canAct[0] || p.bet <= canAct[0].bet)
   }
   return canAct.every(p => p.hasActed && p.bet === state.currentBet)
 }
 
-/**
- * True when fewer than 2 active non-folded players still have chips.
- * When this is true, no meaningful betting can occur — the remaining
- * community cards should be dealt automatically to showdown.
- */
 export function shouldAutoAdvance(state: GameState): boolean {
   const active = state.players.filter(p => p.isActive && !p.folded)
   const canAct = active.filter(p => p.stack > 0)
   return canAct.length < 2
 }
 
-// ─── Hand archive ─────────────────────────────────────────────────────────────
+function findShoves(state: GameState): Set<ActionLog> {
+  const start = new Map(state.players.map(p => {
+    const won = (state.winners ?? []).filter(w => w.playerId === p.id).reduce((n, w) => n + w.amount, 0)
+    return [p.id, p.stack - won + p.totalBet]
+  }))
+  const put = new Map<string, number>()
+  const shoves = new Set<ActionLog>()
+  for (const e of state.log) {
+    put.set(e.playerId, (put.get(e.playerId) ?? 0) + e.amount)
+    if (e.action === 'raise' && put.get(e.playerId)! >= start.get(e.playerId)! * 0.9) shoves.add(e)
+  }
+  return shoves
+}
 
-/** Record the finished hand in handHistory and playerStats. Nothing else changes. */
 export function archiveHand(state: GameState): GameState {
-  // Cards are only public if two or more players were left to compare them
   const contested = state.phase === 'showdown'
     && state.players.filter(p => p.cards.length > 0 && !p.folded).length > 1
 
-  // ── Accumulate per-player stats from this hand's log before clearing ──
   const updatedStats = { ...state.playerStats }
+  const shoves = findShoves(state)
   for (const p of state.players) {
-    // Dealt in, even if this hand just busted them (isActive is already false then)
     if (p.cards.length === 0) continue
     if (!updatedStats[p.id]) updatedStats[p.id] = emptyStats(p.stack)
     const s = { ...updatedStats[p.id], stackHistory: [...updatedStats[p.id].stackHistory] }
@@ -517,13 +475,11 @@ export function archiveHand(state: GameState): GameState {
       if (a.action === 'raise' && a.phase === 'preflop') s.preflopRaises++
       s.totalBet += a.amount
 
-      // ── Phase-specific action tracking ──
       const phase = a.phase
       if (phase === 'preflop') {
         if (a.action === 'fold')  s.preflopFolds++
         if (a.action === 'call')  s.preflopCalls++
         if (a.action === 'check') s.preflopChecks++
-        // preflopRaises already tracked above
       } else if (phase === 'flop') {
         if (a.action === 'raise') s.flopRaises++
         if (a.action === 'call')  s.flopCalls++
@@ -546,7 +502,6 @@ export function archiveHand(state: GameState): GameState {
       s.preflopRaiseHands = (s.preflopRaiseHands ?? 0) + 1
     }
 
-    // VPIP: did they voluntarily put money in (call or raise, not just blinds)?
     if (voluntaryActions.some(a => a.action === 'call' || a.action === 'raise')) {
       s.vpipHands++
     }
@@ -563,7 +518,6 @@ export function archiveHand(state: GameState): GameState {
       if (winAmount > 0) s.showdownWins = (s.showdownWins ?? 0) + 1
     }
 
-    // Streaks track real money. Folding, or losing only a blind, is not a loss.
     if (chipChange > 0) {
       s.currentStreak = Math.max(0, s.currentStreak) + 1
       s.longestWinStreak = Math.max(s.longestWinStreak, s.currentStreak)
@@ -572,7 +526,6 @@ export function archiveHand(state: GameState): GameState {
       s.longestLoseStreak = Math.max(s.longestLoseStreak, -s.currentStreak)
     }
 
-    // ── Stack snapshot (round-by-round money record) ──
     s.stackHistory.push({
       roundNumber: state.roundNumber,
       stackBefore: p.stack - chipChange,
@@ -582,8 +535,6 @@ export function archiveHand(state: GameState): GameState {
     if (chipChange > s.biggestWin) s.biggestWin = chipChange
     if (chipChange < s.biggestLoss) s.biggestLoss = chipChange
 
-    // ── Bluff detection from showdown data ──
-    // Judged on the hand they held when they last raised after the flop
     const lastRaise = voluntaryActions.filter(e => e.action === 'raise' && e.phase !== 'preflop').at(-1)
     if (wentToShowdown && lastRaise && state.communityCards.length === 5) {
       const seen = lastRaise.phase === 'flop' ? 3 : lastRaise.phase === 'turn' ? 4 : 5
@@ -592,7 +543,17 @@ export function archiveHand(state: GameState): GameState {
       if (tier === 'air' || tier === 'weak') s.bluffsDetected++
     }
 
-    // Fold-to-raise: one count per decision made while facing someone's raise
+    if (voluntaryActions.some(e => e.phase === 'preflop' && shoves.has(e))) s.shoveHands = (s.shoveHands ?? 0) + 1
+    let shoved = false
+    for (const e of state.log) {
+      if (e.playerId !== p.id) { if (shoves.has(e)) shoved = true; continue }
+      if (shoved) {
+        s.facedShove = (s.facedShove ?? 0) + 1
+        if (e.action === 'fold') s.foldedToShove = (s.foldedToShove ?? 0) + 1
+        shoved = false
+      }
+    }
+
     let facing = false
     let phase = ''
     for (const e of state.log) {
@@ -608,7 +569,6 @@ export function archiveHand(state: GameState): GameState {
     updatedStats[p.id] = s
   }
 
-  // ── Archive this hand into handHistory before clearing ──
   const playerActions: HandSummary['playerActions'] = {}
   for (const p of state.players) {
     if (p.cards.length === 0) continue
@@ -616,13 +576,11 @@ export function archiveHand(state: GameState): GameState {
       .filter(e => e.playerId === p.id && e.action !== 'post_sb' && e.action !== 'post_bb')
     const wentToShowdown = contested && !p.folded
 
-    // Calculate net chip change for this hand
     const winAmount = (state.winners ?? [])
       .filter(w => w.playerId === p.id)
       .reduce((sum, w) => sum + w.amount, 0)
-    const chipChange = winAmount - p.totalBet  // profit = winnings minus investment
+    const chipChange = winAmount - p.totalBet
 
-    // Evaluate showdown hand if player went to showdown and has cards
     let showdownCards: Card[] | undefined
     let showdownHandName: string | undefined
     let showdownHandRank: number | undefined
@@ -661,8 +619,6 @@ export function archiveHand(state: GameState): GameState {
   }
 }
 
-// ─── Blind rotation ───────────────────────────────────────────────────────────
-
 export function rotateBlinds(state: GameState): GameState {
   const len = state.players.length
 
@@ -674,15 +630,11 @@ export function rotateBlinds(state: GameState): GameState {
     return from
   }
 
-  // 3+ active: SB = left of dealer, BB = left of SB
-  let dealerIdx     = nextActive(state.dealerIdx)
-  let smallBlindIdx = nextActive(dealerIdx)
-  let bigBlindIdx   = nextActive(smallBlindIdx)
+  const bigBlindIdx = nextActive(state.bigBlindIdx)
+  let smallBlindIdx = state.bigBlindIdx
+  let dealerIdx     = state.smallBlindIdx
 
-  // Heads-up the dealer is the small blind. Move the big blind first, so nobody
-  // posts it twice in a row when a third player has just busted.
   if (state.players.filter(p => p.isActive).length === 2) {
-    bigBlindIdx = nextActive(state.bigBlindIdx)
     dealerIdx = smallBlindIdx = nextActive(bigBlindIdx)
   }
 
@@ -712,12 +664,11 @@ export function rotateBlinds(state: GameState): GameState {
     bigBlindIdx,
     roundNumber:    state.roundNumber + 1,
     winners:        undefined,
+    runout:         undefined,
     log:            [],
     lastActionAt:   Date.now(),
   }
 }
-
-// ─── Client state (masks hole cards) ─────────────────────────────────────────
 
 export function buildClientState(
   state: GameState,
@@ -726,25 +677,18 @@ export function buildClientState(
   const contested = state.players.filter(p => p.cards.length > 0 && !p.folded).length > 1
   const players: ClientPlayer[] = state.players.map(p => {
     const { cards, ...rest } = p
-    // Watch mode: spectator sees ALL cards (AIs can't see this — their prompts
-    // are built server-side from GameState, not from what the client sees)
     if (state.watchOnly) {
       return { ...rest, cards }
     }
-    // You always see your own cards
     if (p.id === requestingPlayerId) {
       return { ...rest, cards }
     }
-    // Reveal hands only at a real showdown: folded hands are mucked, and a pot
-    // won because everyone folded is won without showing
-    if (state.phase === 'showdown' && contested && !p.folded) {
+    if ((state.phase === 'showdown' || state.runout) && contested && !p.folded) {
       return { ...rest, cards }
     }
     return { ...rest, cards: p.cards.map(() => '??') as '??'[] }
   })
 
-  // Strip server-only fields: deck (cards), handHistory (past showdown cards),
-  // playerStats (bluff detection, behavioral analysis — AI-only data)
   const rest: Partial<GameState> = { ...state }
   delete rest.deck
   delete rest.handHistory

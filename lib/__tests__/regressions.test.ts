@@ -80,7 +80,6 @@ test('hostile replies cannot stall the server', () => {
 })
 
 test('side pots are priced separately', () => {
-  // A short all-in plus one deep rival: the side pot only needs to beat the rival
   const hole = cards('Tc 3c'), board = cards('Th 8d Ks')
   const layers = [{ amount: 600, rivals: [0, 1] }, { amount: 23_400, rivals: [1] }]
   const both = equity(hole, board, [1, 1], 6000), split = equity(hole, board, [1, 1], 6000, layers)
@@ -111,7 +110,7 @@ test('the river chance counts every runout', () => {
 })
 
 test('nobody posts the big blind twice when play becomes heads-up', () => {
-  const g = table([1000, 1000, 1000])   // dealer 0, SB 1, BB 2
+  const g = table([1000, 1000, 1000])
   const s = rotateBlinds({ ...g, players: g.players.map((p, i) => ({ ...p, isActive: i !== 0 })) })
   assert.equal(s.bigBlindIdx, 1)
   assert.equal(s.dealerIdx, 2)
@@ -119,13 +118,13 @@ test('nobody posts the big blind twice when play becomes heads-up', () => {
 })
 
 test('short all-ins that add up to a full raise reopen the betting', () => {
-  let s = dealHoleCards(table([10_000, 260, 320, 10_000], 2, { smallBlind: 50, bigBlind: 100 }))   // SB grok, BB claude
+  let s = dealHoleCards(table([10_000, 260, 320, 10_000], 2, { smallBlind: 50, bigBlind: 100 }))
   s = processAction(s, 'chatgpt', 'raise', 260)
   s = processAction(s, 'gemini', 'raise', 320)
   s = processAction(s, 'grok', 'call')
   s = processAction(s, 'claude', 'call')
   assert.notEqual(s.phase, 'preflop')
-  let t = dealHoleCards(table([10_000, 260, 320, 10_000], 1, { smallBlind: 50, bigBlind: 100 }))   // SB gemini, BB grok, claude first
+  let t = dealHoleCards(table([10_000, 260, 320, 10_000], 1, { smallBlind: 50, bigBlind: 100 }))
   t = processAction(t, 'claude', 'raise', 200)
   t = processAction(t, 'chatgpt', 'raise', 260)
   t = processAction(t, 'gemini', 'raise', 320)

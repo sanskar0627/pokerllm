@@ -3,7 +3,6 @@ import { createGame } from '@/lib/gameEngine'
 
 const SUITS: Record<string, Suit> = { h: 'hearts', d: 'diamonds', c: 'clubs', s: 'spades' }
 
-/** 'As Td' → Card[] (T or 10 both work) */
 export function cards(text: string): Card[] {
   return text.split(' ').filter(Boolean).map(t => ({
     rank: t.slice(0, -1).replace('T', '10') as Rank,
@@ -11,7 +10,6 @@ export function cards(text: string): Card[] {
   }))
 }
 
-/** A game with a fixed dealer and chosen stacks, still in the 'waiting' phase. */
 export function table(stacks: number[], dealerIdx = 0, extra: Partial<GameState> = {}): GameState {
   const models = (['claude', 'chatgpt', 'gemini', 'grok', 'deepseek', 'groq'] as const).slice(0, stacks.length)
   const g = createGame(
