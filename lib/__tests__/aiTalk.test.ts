@@ -5,7 +5,11 @@ import { AI_PERSONALITIES, REFLECT_SYSTEM, buildBanterSystem, buildSystemPrompt 
 import { buildBanterPrompt, pickSpeaker, pickTarget, talkCue, wantsReply } from '@/lib/aiTalk'
 import { AI_MODELS, type GameState } from '@/types/poker'
 
-const table = (): GameState => dealHoleCards(createGame({
+const table = (): GameState => {
+  const s = dealt()
+  return { ...s, currentTurnIdx: s.players.findIndex(p => !p.isAI) }
+}
+const dealt = (): GameState => dealHoleCards(createGame({
   humanPlayerName: 'Sanskar', selectedAIs: ['claude', 'grok', 'gemini'],
   startingStack: 10_000, smallBlind: 100, bigBlind: 200, watchOnly: false,
 }, 'talk', 'u1'))
@@ -73,6 +77,35 @@ test('chat that was typed stays inside its fence', () => {
 test('banter dies out by itself', () => {
   const s = table(), claude = seat(s, 'Claude')
   const rate = (line: string) => Array.from({ length: 4000 }, () => wantsReply(s, line, claude)).filter(Boolean).length / 4000
-  assert.ok(rate('grok you folded again') > 0.55 && rate('grok you folded again') < 0.75)
+  assert.ok(rate('grok you folded again') > 0.65 && rate('grok you folded again') < 0.85)
   assert.ok(rate('lol') < 0.3)
+})
+
+test('AIs talk to each other as much as to the human', () => {
+  const s = table()
+  const hits: Record<string, number> = {}
+  let chat: { playerName: string; message: string }[] = []
+  const ais = s.players.filter(p => p.isAI)
+  for (let i = 0; i < 6000; i++) {
+    const me = ais[i % ais.length]
+    const target = pickTarget(s, me, chat)!
+    hits[target.name] = (hits[target.name] ?? 0) + 1
+    chat = [...chat, { playerName: me.name, message: `nice try ${target.name}` }].slice(-12)
+  }
+  const human = hits.Sanskar / 6000
+  assert.ok(human > 0.15 && human < 0.34, `human got ${Math.round(human * 100)}% of the lines`)
+})
+
+test('someone who is getting all the attention is left alone for a while', () => {
+  const s = table()
+  const chat = ['good try sanskar', 'sanskar you are lucky', 'nice one sanskar'].map(message => ({ playerName: 'Gemini', message }))
+  let human = 0
+  for (let i = 0; i < 2000; i++) if (pickTarget(s, seat(s, 'Claude'), chat)!.name === 'Sanskar') human++
+  assert.ok(human / 2000 < 0.12, `${human / 20}%`)
+})
+
+test('a line for another player is not everybody else\'s to answer', () => {
+  const s = table()
+  const chat = [{ playerName: 'Sanskar', message: 'grok you are scared' }]
+  assert.doesNotMatch(talkCue(s, seat(s, 'Claude'), chat), /Answer that first/)
 })
