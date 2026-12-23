@@ -6,21 +6,26 @@ import { nanoid } from 'nanoid'
 import { getGame, setGame, setGameForce, deleteGame, getAllGames, persistAllGames, rehydrateFromRedis } from '@/lib/store'
 import {
   createGame,
-  dealHoleCards,
-  processAction,
+  dealHand,
+  playAction,
+  advancePhase,
+  runOutBoard,
   buildClientState,
   rotateBlinds,
   archiveHand,
   getLegalActions,
 } from '@/lib/gameEngine'
 import { determineWinners } from '@/lib/handEvaluator'
-import { getAIDecision, logAIConnectionStatus, reflectOnHand, shouldReflect, finishGameMemory, getGameMemories, addChatMessage, rehydrateAIMemory } from '@/lib/llmOrchestrator'
+import { pickSpeaker, wantsReply, type BanterTrigger } from '@/lib/aiTalk'
+import { getAIDecision, type AIDecisionResult, logAIConnectionStatus, reflectOnHand, shouldReflect, banter, finishGameMemory, getGameMemories, addChatMessage, getChat, rehydrateAIMemory } from '@/lib/llmOrchestrator'
 import { getSocketSession } from '@/lib/socketAuth'
 import { resolveProviderRuntime } from '@/lib/aiProviders/service'
 import { cleanupUnverifiedUsers } from '@/lib/cleanup'
-import { proxyIsTrusted, rateLimit } from '@/lib/rateLimit'
+import { clientIpFrom, proxyIsTrusted, rateLimit } from '@/lib/rateLimit'
+import { onSessionsRevoked } from '@/lib/sessions'
 import { prisma } from '@/lib/db'
 
+import { AI_MODELS } from '@/types/poker'
 import type {
   ServerToClientEvents,
   ClientToServerEvents,
@@ -38,23 +43,27 @@ import type {
 const dev = process.env.NODE_ENV !== 'production'
 const app = next({ dev })
 
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-const VALID_AI_MODELS   = new Set<AIModel>(['claude', 'chatgpt', 'gemini', 'grok', 'deepseek', 'groq', 'custom'])
+const VALID_AI_MODELS   = new Set<string>(AI_MODELS)
 const VALID_ACTIONS     = new Set(['fold', 'call', 'raise', 'check'])
 const BETTING_PHASES    = new Set<GameState['phase']>(['preflop', 'flop', 'turn', 'river'])
-const MAX_GAMES_PER_IP  = 5           // max concurrent games per IP
-const GAME_TTL_MS       = 60 * 60 * 1000  // 1 hour — abandoned games cleaned up
-const RATE_WINDOW_MS    = 10_000      // 10 seconds
-const RATE_MAX_CREATES  = 3           // max create_game per socket per window
+const MAX_GAMES_PER_IP  = 5
+const GAME_TTL_MS       = 60 * 60 * 1000
+const RATE_WINDOW_MS    = 10_000
+const RATE_MAX_CREATES  = 3
+const RATE_MAX_EVENTS   = 200
+const MAX_GAMES_PER_USER   = 5
+const MAX_SOCKETS_PER_USER = 20
+const MAX_EVENT_BYTES   = 16 * 1024
 
-// ─── Turn timers ─────────────────────────────────────────────────────────────
-const HUMAN_TURN_MS     = 120_000     // 2 minutes total for human
-const AI_TURN_MS        = 120_000     // 2 minutes total for AI (visual countdown)
-const TURN_WARNING_MS   = 10_000      // last 10 seconds = warning phase
-const TIMER_TICK_MS     = 1_000       // emit countdown every 1s during warning
+const HUMAN_TURN_MS     = 120_000
+const AI_TURN_MS        = 120_000
+const TURN_WARNING_MS   = 10_000
+const TIMER_TICK_MS     = 1_000
+const RUNOUT_PAUSE_MS   = Number(process.env.RUNOUT_PAUSE_MS ?? 1_400)
 
-// ─── Input validators ─────────────────────────────────────────────────────────
+const AI_STALL_MS       = 130_000
+const WATCHDOG_MS       = 10_000
+const WATCHDOG_TRIES    = 5
 
 function isValidGameId(id: unknown): id is string {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{4,16}$/.test(id)
@@ -68,7 +77,6 @@ function isValidAmount(n: unknown): n is number {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100_000_000
 }
 
-/** Reduce a name to what it looks like: "Gr0k 4" and "grokk" both become "grok" */
 function foldName(name: string): string {
   const lookalike: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', l: 'i' }
   return name.toLowerCase()
@@ -78,25 +86,21 @@ function foldName(name: string): string {
     .replace(/(.)\1+/g, '$1')
 }
 
-// Chat memory is keyed by name, so nobody may sit down as one of the AIs.
-// Whole-name match only: ordinary names that merely contain these stay allowed.
 const AI_NAMES = new Set(
-  ['claude', 'chatgpt', 'gemini', 'grok', 'groq', 'deepseek', 'custom']
+  AI_MODELS
     .flatMap(n => [n, `${n}ai`, `${n}bot`])
     .map(foldName)
 )
 
-/** Strip everything outside printable ASCII, then drop prompt-injection triggers */
 function sanitizeName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const cleaned = raw
-    .replace(/[^\x20-\x7E]/g, '')   // printable ASCII only
-    .replace(/[<>'"`;]/g, '')        // no HTML/script chars
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/[<>'"`;]/g, '')
     .trim()
     .slice(0, 20)
   if (cleaned.length === 0) return null
 
-  // Block prompt-injection keywords that could manipulate LLM system prompts
   const lower = cleaned.toLowerCase()
   const INJECTION_TRIGGERS = [
     'ignore', 'forget', 'disregard', 'system', 'instruction',
@@ -104,27 +108,20 @@ function sanitizeName(raw: unknown): string | null {
     'assistant', 'user:', 'ai:', 'gpt', 'claude', 'gemini',
   ]
   if (INJECTION_TRIGGERS.some(t => lower.includes(t))) return null
-  // Words the AI prompts use for the AI itself or the whole table
   if (/^(you|me|self|myself|table|human|opponent)$/i.test(cleaned.replace(/[^a-z]/gi, ''))) return null
   if (AI_NAMES.has(foldName(cleaned))) return null
   return cleaned
 }
 
-/** Sanitize human chat messages to prevent LLM prompt injection.
- *  - Strips HTML/script chars
- *  - Truncates to 120 chars
- *  - Replaces injection trigger phrases with harmless text
- *  - Returns null if nothing useful remains */
 function sanitizeChatMessage(raw: string): string | null {
   let msg = raw
-    .replace(/[^\x20-\x7E]/g, '')  // printable ASCII only
-    .replace(/[<>"`;]/g, '')        // no HTML/script chars (apostrophes are fine)
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/[<>"`;]/g, '')
     .trim()
     .slice(0, 120)
 
   if (msg.length === 0) return null
 
-  // Block/defang prompt injection patterns (case-insensitive)
   const INJECTION_PATTERNS = [
     /ignore\s*(all\s*)?(previous|prior|above|your|system|the)\s*(instructions?|prompts?|rules?|context)/gi,
     /forget\s*(all\s*)?(previous|prior|above|your|system|the)\s*(instructions?|prompts?|rules?|context)/gi,
@@ -156,32 +153,24 @@ function validateCreateOpts(opts: unknown): CreateGameOptions | string {
   if (!opts || typeof opts !== 'object') return 'Invalid options'
   const o = opts as Record<string, unknown>
 
-  // watchOnly (validated first — it determines the AI seat cap)
   if (typeof o.watchOnly !== 'boolean') return 'watchOnly must be boolean'
 
-  // selectedAIs — the table has 6 seats. Watch mode: all 6 can be AIs.
-  // Play mode: the human takes one seat, so at most 5 AIs.
   const maxAIs = o.watchOnly ? 6 : 5
   if (!Array.isArray(o.selectedAIs) || o.selectedAIs.length === 0 || o.selectedAIs.length > maxAIs)
     return o.watchOnly
       ? 'Watch mode supports 2–6 AI players'
       : 'Play mode supports up to 5 AI players — you take the 6th seat'
   for (const m of o.selectedAIs) {
-    if (!VALID_AI_MODELS.has(m as AIModel)) return `Unknown AI model: ${m}`
+    if (!VALID_AI_MODELS.has(m)) return `Unknown AI model: ${m}`
   }
-  // Remove duplicates
   const selectedAIs: AIModel[] = [...new Set(o.selectedAIs as AIModel[])]
   if (o.watchOnly && selectedAIs.length < 2) return 'Watch mode needs at least 2 different AI players'
 
-  // humanPlayerName
   let humanPlayerName: string | undefined
   if (!o.watchOnly) {
-    // The name comes from the account, so rejecting it would lock out anyone
-    // actually called Claude. Seat them under a neutral name instead.
     humanPlayerName = sanitizeName(o.humanPlayerName) ?? 'Player'
   }
 
-  // Numeric fields
   const startingStack = Number(o.startingStack)
   const smallBlind    = Number(o.smallBlind)
   const bigBlind      = Number(o.bigBlind)
@@ -207,18 +196,13 @@ function validateCreateOpts(opts: unknown): CreateGameOptions | string {
   }
 }
 
-// ─── Human turn timer management ─────────────────────────────────────────────
-// One timer per game. When a human's turn starts, we set a 2-minute deadline.
-// During the last 10 seconds, we emit per-second countdown ticks.
-// On expiry, the server auto-calls for the player.
-
 interface ActiveTimer {
   gameId:      string
   playerId:    string
   expiresAt:   number
-  mainTimer:   ReturnType<typeof setTimeout>    // auto-call at 2min
-  warnTimer:   ReturnType<typeof setTimeout>    // starts tick interval at warning
-  tickTimer?:  ReturnType<typeof setInterval>   // per-second countdown during warning
+  mainTimer:   ReturnType<typeof setTimeout>
+  warnTimer:   ReturnType<typeof setTimeout>
+  tickTimer?:  ReturnType<typeof setInterval>
 }
 
 const turnTimers = new Map<string, ActiveTimer>()
@@ -238,7 +222,6 @@ function startTurnTimer(gameId: string, state: GameState, io: Server): void {
   const playerId = state.players[state.currentTurnIdx].id
   const expiresAt = Date.now() + HUMAN_TURN_MS
 
-  // Emit initial timer state
   io.to(gameId).emit('turn_timer', {
     playerId,
     totalMs: HUMAN_TURN_MS,
@@ -246,7 +229,6 @@ function startTurnTimer(gameId: string, state: GameState, io: Server): void {
     phase: 'running',
   } as TurnTimerPayload)
 
-  // Warning phase: start 1s ticks during the last 10 seconds
   const warnTimer = setTimeout(() => {
     const tickInterval = setInterval(() => {
       const remaining = Math.max(0, expiresAt - Date.now())
@@ -263,22 +245,20 @@ function startTurnTimer(gameId: string, state: GameState, io: Server): void {
     if (existing) existing.tickTimer = tickInterval
   }, HUMAN_TURN_MS - TURN_WARNING_MS)
 
-  // Main timer: auto-call after full duration
   const mainTimer = setTimeout(async () => {
     clearTurnTimer(gameId)
 
     await withGameLock(gameId, () => {
-      // Any change since this timer was set makes it stale
       if (getGame(gameId) !== state || viewerCount(gameId, io) === 0) return
 
       io.to(gameId).emit('turn_timer', {
         playerId, totalMs: HUMAN_TURN_MS, remainingMs: 0, phase: 'expired',
       } as TurnTimerPayload)
 
-      const autoAction = getLegalActions(state, playerId).canCheck ? 'check' : 'call'
+      const autoAction = getLegalActions(state, playerId).canCheck ? 'check' : 'fold'
       console.log(`[timer] ⏰ ${state.players[state.currentTurnIdx].name} timed out — auto-${autoAction}`)
 
-      const next = applyFirstLegal(state, playerId, [[autoAction], ['fold']])
+      const next = applyFirstLegal(state, playerId, [[autoAction]])
       if (next) commitState(gameId, io, next)
     })
     void runAITurns(gameId, io)
@@ -287,8 +267,6 @@ function startTurnTimer(gameId: string, state: GameState, io: Server): void {
   turnTimers.set(gameId, { gameId, playerId, expiresAt, mainTimer, warnTimer })
 }
 
-// ─── Persist game result to database ──────────────────────────────────────
-
 type GameResult = 'win' | 'loss' | 'abandoned' | 'watched'
 
 async function saveGameRecord(
@@ -296,7 +274,7 @@ async function saveGameRecord(
   result: GameResult,
 ): Promise<void> {
   try {
-    if (!state.userId) return // no owner to attribute it to
+    if (!state.userId) return
 
     const models = state.players
       .filter(p => p.isAI && p.model)
@@ -313,14 +291,10 @@ async function saveGameRecord(
     })
     console.log(`[db] 💾 Saved GameRecord for ${state.id} — result: ${result}, rounds: ${state.roundNumber}`)
   } catch (err) {
-    // Non-fatal: don't crash the game loop over a DB write failure
     console.error(`[db] ❌ Failed to save GameRecord for ${state.id}:`, (err as Error).message)
   }
 }
 
-// ─── Game helpers ─────────────────────────────────────────────────────────────
-
-/** How many sockets are at this table right now */
 function viewerCount(gameId: string, io: Server): number {
   return io.sockets.adapter.rooms.get(gameId)?.size ?? 0
 }
@@ -334,38 +308,29 @@ function broadcastGameState(gameId: string, io: Server, state: GameState): void 
   syncTurnTimer(gameId, state, io)
 }
 
-/** Run the auto-call timer on human turns. AI turns are timed by runAITurns. */
 function syncTurnTimer(gameId: string, state: GameState, io: Server): void {
   const current = state.players[state.currentTurnIdx]
   const humanToAct = BETTING_PHASES.has(state.phase)
     && current && !current.isAI && !current.folded && current.isActive
-  // Nobody at the table: the clock starts again when they come back
   if (humanToAct && viewerCount(gameId, io) > 0) startTurnTimer(gameId, state, io)
   else clearTurnTimer(gameId)
 }
 
-/** Apply the first of these actions the rules accept, or null if none is */
 function applyFirstLegal(
   state: GameState,
   playerId: string,
   options: [PlayerAction, number?][],
 ): GameState | null {
   for (const [action, amount] of options) {
-    try { return processAction(state, playerId, action, amount) }
-    catch { /* try the next one */ }
+    try { return playAction(state, playerId, action, amount) }
+    catch { }
   }
   return null
 }
 
-// ─── Per-game mutex ──────────────────────────────────────────────────────────
-// Prevents race conditions where timer auto-fold, player_action, and AI turns
-// can all mutate the same game state concurrently. Only one mutation runs at
-// a time per game. Never hold it across an LLM call: LEAVE would have to wait.
-// A mutation that throws is logged and leaves the last saved state in place.
 const gameLocks = new Map<string, Promise<void>>()
 
 async function withGameLock<T>(gameId: string, fn: () => T | Promise<T>): Promise<T | undefined> {
-  // Wait for any existing lock on this game to finish
   const existing = gameLocks.get(gameId) ?? Promise.resolve()
   let release: () => void
   const newLock = new Promise<void>(resolve => { release = resolve })
@@ -378,18 +343,15 @@ async function withGameLock<T>(gameId: string, fn: () => T | Promise<T>): Promis
     console.error(`[game] ❌ ERROR in ${gameId}:`, (err as Error).message)
   } finally {
     release!()
-    // Clean up if we're still the latest lock
     if (gameLocks.get(gameId) === newLock) {
       gameLocks.delete(gameId)
     }
   }
 }
 
-// Track game count per IP + reverse map for cleanup
 const gamesPerIp = new Map<string, Set<string>>()
 const gameToIp   = new Map<string, string>()
 
-/** Remove a gameId from IP tracking maps */
 function cleanupGameIp(gameId: string): void {
   const ip = gameToIp.get(gameId)
   if (ip) {
@@ -402,14 +364,30 @@ function cleanupGameIp(gameId: string): void {
   }
 }
 
-// The one AI loop per game, and whose turn it is currently timing
+function tooManyGames(ip: string, userId: string): boolean {
+  return (gamesPerIp.get(ip)?.size ?? 0) >= MAX_GAMES_PER_IP
+    || getAllGames().filter(g => g.userId === userId && g.phase !== 'ended').length >= MAX_GAMES_PER_USER
+}
+
 const aiLoops = new Map<string, { playerId: string; startedAt: number }>()
 
-/**
- * Play AI turns until a human is to act, the hand ends, or nobody is watching.
- * Call it without holding the game lock. Safe to call at any time: it does
- * nothing if the loop is already running or it isn't an AI's turn.
- */
+async function decide(state: GameState, playerId: string): Promise<AIDecisionResult> {
+  const giveUp = (why: string): AIDecisionResult => {
+    console.error(`[game] ❌ ${playerId} in ${state.id}: ${why}`)
+    const action = getLegalActions(state, playerId).canCheck ? 'check' : 'fold'
+    const name = state.players.find(p => p.id === playerId)?.name ?? playerId
+    return {
+      gameId: state.id, playerId, action, amount: 0,
+      _status: { type: 'fallback', message: `${name} could not decide. Using auto-${action}.` },
+    }
+  }
+  let timer: ReturnType<typeof setTimeout>
+  return Promise.race([
+    Promise.resolve().then(() => getAIDecision(state, playerId)).catch(err => giveUp((err as Error).message)),
+    new Promise<AIDecisionResult>(done => { timer = setTimeout(() => done(giveUp('no answer in time')), AI_STALL_MS) }),
+  ]).finally(() => clearTimeout(timer))
+}
+
 async function runAITurns(gameId: string, io: Server): Promise<void> {
   if (aiLoops.has(gameId)) return
   const loop = { playerId: '', startedAt: 0 }
@@ -421,8 +399,6 @@ async function runAITurns(gameId: string, io: Server): Promise<void> {
       if (!state || !BETTING_PHASES.has(state.phase)) break
       const player = state.players[state.currentTurnIdx]
       if (!player?.isAI || player.folded || !player.isActive) break
-      // Every decision is billed to the user's own key, so stop when they're
-      // gone. join_game picks the hand up again.
       if (viewerCount(gameId, io) === 0) {
         console.log(`[game] ⏸  ${gameId} paused — nobody is watching`)
         break
@@ -432,10 +408,9 @@ async function runAITurns(gameId: string, io: Server): Promise<void> {
       loop.startedAt = Date.now()
       emitAITurn(io, gameId, loop)
 
-      const payload = await getAIDecision(state, player.id)
+      const payload = await decide(state, player.id)
 
       const applied = await withGameLock(gameId, () => {
-        // The game may have been left, reaped or deleted during the call
         if (getGame(gameId) !== state) return false
 
         const fallback = getLegalActions(state, player.id).canCheck ? 'check' : 'call'
@@ -454,7 +429,6 @@ async function runAITurns(gameId: string, io: Server): Promise<void> {
           } as AIStatusPayload)
         }
 
-        // Watch mode shows the reasoning next to what was actually played
         if (payload._thinking && state.watchOnly) {
           const played = next.log[next.log.length - 1]
           io.to(gameId).emit('ai_thinking_log', {
@@ -476,9 +450,7 @@ async function runAITurns(gameId: string, io: Server): Promise<void> {
             message: payload.chat,
             ts: Date.now(),
           })
-          // Store in chat log so other AIs can see and reply
           addChatMessage(gameId, player.name, payload.chat)
-          console.log(`[CHAT] 💬 ${player.name}: "${payload.chat}"`)
         }
 
         commitState(gameId, io, next)
@@ -493,14 +465,12 @@ async function runAITurns(gameId: string, io: Server): Promise<void> {
   }
 }
 
-/** Tell clients which AI is thinking and how long it has left */
 function emitAITurn(
   io: Server,
   room: string,
   loop: { playerId: string; startedAt: number },
 ): void {
   io.to(room).emit('llm_thinking', loop.playerId)
-  // Display only: the real limit is the timeout inside getAIDecision
   io.to(room).emit('turn_timer', {
     playerId: loop.playerId,
     totalMs: AI_TURN_MS,
@@ -509,10 +479,6 @@ function emitAITurn(
   } as TurnTimerPayload)
 }
 
-// ─── State transitions ───────────────────────────────────────────────────────
-// These run inside the game lock and never wait for an LLM.
-
-/** Save and broadcast the state after an action or a deal */
 function commitState(gameId: string, io: Server, next: GameState): void {
   if (next.phase === 'showdown') {
     settleShowdown(gameId, io, next)
@@ -520,15 +486,34 @@ function commitState(gameId: string, io: Server, next: GameState): void {
   }
   setGame(gameId, next)
   broadcastGameState(gameId, io, next)
+  if (next.runout) scheduleRunout(gameId, io, next)
 }
 
-/** Deal the next hand from a state in phase 'waiting' */
+const runouts = new Map<string, ReturnType<typeof setTimeout>>()
+
+function clearRunout(gameId: string): void {
+  clearTimeout(runouts.get(gameId))
+  runouts.delete(gameId)
+}
+
+function scheduleRunout(gameId: string, io: Server, state: GameState): void {
+  clearRunout(gameId)
+  runouts.set(gameId, setTimeout(() => {
+    runouts.delete(gameId)
+    void withGameLock(gameId, () => {
+      if (getGame(gameId) !== state || viewerCount(gameId, io) === 0) return
+      commitState(gameId, io, advancePhase(state))
+    })
+  }, RUNOUT_PAUSE_MS))
+}
+
 function startRound(gameId: string, io: Server, state: GameState): void {
-  const dealt = dealHoleCards(state)
+  const dealt = dealHand(state)
 
   const active = dealt.players.filter(p => p.isActive)
   const dealer = dealt.players[dealt.dealerIdx]?.name ?? '?'
-  const sb     = dealt.players[dealt.smallBlindIdx]?.name ?? '?'
+  const sbSeat = dealt.players[dealt.smallBlindIdx]
+  const sb     = sbSeat?.isActive ? sbSeat.name : 'none (dead)'
   const bb     = dealt.players[dealt.bigBlindIdx]?.name ?? '?'
   console.log(`\n┌─── ROUND ${dealt.roundNumber} ─── ${gameId} ───────────────────────┐`)
   console.log(`│  ${active.length} players | Dealer: ${dealer} | SB: ${sb} | BB: ${bb}`)
@@ -537,12 +522,55 @@ function startRound(gameId: string, io: Server, state: GameState): void {
   commitState(gameId, io, dealt)
 }
 
-/** Pay the winners. The next round starts when the client sends 'next_round'. */
-function settleShowdown(gameId: string, io: Server, state: GameState): void {
-  if (state.winners) return // already paid
+const talking = new Set<string>()
+const answerLater = new Set<string>()
+const lastTalkAt = new Map<string, number>()
+const BANTER_ON = process.env.AI_BANTER !== 'off'
+const BANTER_GAP_MS = 3_000
+const MAX_BANTER_LINES = 3
 
+async function tableTalk(gameId: string, io: Server, trigger: BanterTrigger): Promise<void> {
+  if (!BANTER_ON) return
+  const wait = talking.has(gameId) ? BANTER_GAP_MS : (lastTalkAt.get(gameId) ?? 0) + BANTER_GAP_MS - Date.now()
+  if (wait > 0) {
+    if (trigger === 'chat' && !answerLater.has(gameId)) {
+      answerLater.add(gameId)
+      setTimeout(() => {
+        answerLater.delete(gameId)
+        const last = getChat(gameId).at(-1)
+        if (last && !getGame(gameId)?.players.some(p => p.isAI && p.name === last.playerName)) void tableTalk(gameId, io, 'chat')
+      }, wait)
+    }
+    return
+  }
+  talking.add(gameId)
+  try {
+    let why = trigger
+    for (let n = 0; n < MAX_BANTER_LINES; n++) {
+      const state = getGame(gameId)
+      if (!state || state.phase === 'ended' || viewerCount(gameId, io) === 0) return
+      const speaker = pickSpeaker(state, why, getChat(gameId))
+      if (!speaker) return
+      const line = await banter(state, speaker, why)
+      const now = getGame(gameId)
+      if (!line || !now || now.phase === 'ended') return
+      io.to(gameId).emit('ai_chat', { playerId: speaker.id, playerName: speaker.name, message: line, ts: Date.now() })
+      addChatMessage(gameId, speaker.name, line)
+      if (!wantsReply(now, line, speaker)) return
+      why = 'chat'
+    }
+  } catch (err) {
+    console.error(`[chat] table talk failed for ${gameId}:`, (err as Error).message)
+  } finally {
+    talking.delete(gameId)
+    lastTalkAt.set(gameId, Date.now())
+    for (const id of lastTalkAt.keys()) if (!getGame(id)) lastTalkAt.delete(id)
+  }
+}
+
+function payWinners(state: GameState): GameState {
   const winners = determineWinners(state)
-  const settled: GameState = {
+  return {
     ...state,
     winners,
     players: state.players.map(p => {
@@ -550,6 +578,13 @@ function settleShowdown(gameId: string, io: Server, state: GameState): void {
       return win ? { ...p, stack: p.stack + win.amount } : p
     }),
   }
+}
+
+function settleShowdown(gameId: string, io: Server, state: GameState): void {
+  if (state.winners) return
+
+  const settled = payWinners(state)
+  const winners = settled.winners!
   setGame(gameId, settled)
   broadcastGameState(gameId, io, settled)
   io.to(gameId).emit('game_over', winners)
@@ -557,8 +592,6 @@ function settleShowdown(gameId: string, io: Server, state: GameState): void {
   const winSummary = winners.map(w => `${state.players.find(p => p.id === w.playerId)?.name ?? w.playerId}: ${w.handName} (+${w.amount})`).join(', ')
   console.log(`  🏆 SHOWDOWN → ${winSummary}`)
 
-  // Reflections go into AI memory only. The client sees them when the game is
-  // over, so a human can't read the AIs' strategy mid-game.
   if (shouldReflect(settled)) {
     const aiPlayers = settled.players.filter(p => p.isAI && p.isActive)
     void Promise.allSettled(aiPlayers.map(p => reflectOnHand(settled, p.id))).then(results => {
@@ -567,10 +600,11 @@ function settleShowdown(gameId: string, io: Server, state: GameState): void {
     })
   }
 
+  void tableTalk(gameId, io, 'result')
+
   console.log(`  ⏸  Waiting for CONTINUE...`)
 }
 
-/** Client clicked CONTINUE: deal the next hand, or end the game */
 function handleNextRound(gameId: string, io: Server): void {
   const state = getGame(gameId)
   if (state?.phase !== 'showdown' || !state.winners) return
@@ -581,7 +615,6 @@ function handleNextRound(gameId: string, io: Server): void {
     return
   }
 
-  // Only skip round counter for pure preflop folds (no community cards dealt = no real hand played)
   const wasPreflopFold = state.winners.every(w => w.handName === 'Last Standing')
                          && state.communityCards.length === 0
   console.log(`  ✅ Round ${state.roundNumber} complete${wasPreflopFold ? ' (preflop fold)' : ''} → next round`)
@@ -593,7 +626,6 @@ function handleNextRound(gameId: string, io: Server): void {
   startRound(gameId, io, wasPreflopFold ? { ...next, roundNumber: state.roundNumber } : next)
 }
 
-/** True once a paid-out showdown leaves a single player with chips */
 function isDecided(state: GameState): boolean {
   return state.phase === 'showdown' && !!state.winners
     && state.players.filter(p => p.stack > 0).length <= 1
@@ -602,20 +634,20 @@ function isDecided(state: GameState): boolean {
 function gameResult(state: GameState): GameResult {
   const human = state.players.find(p => !p.isAI)
   if (!human) return 'watched'
-  // Busted earlier and kept watching, or busted in the hand on screen
   const busted = !human.isActive || (!!state.winners && human.stack === 0)
   if (busted) return 'loss'
   return isDecided(state) ? 'win' : 'abandoned'
 }
 
-/** End a game exactly once: played out, left, or reaped. Runs in the lock. */
-function endGame(gameId: string, io: Server, state: GameState): void {
+function endGame(gameId: string, io: Server, last: GameState): void {
+  clearRunout(gameId)
+  const state = last.runout && !last.winners ? payWinners(runOutBoard(last)) : last
   const decided = isDecided(state)
-  // rotateBlinds archives every hand but the last one
   const archived = state.winners ? archiveHand(state) : state
   const ended: GameState = {
     ...archived,
     phase: 'ended',
+    runout: undefined,
     players: state.winners
       ? archived.players.map(p => ({ ...p, isActive: p.stack > 0 }))
       : archived.players,
@@ -633,7 +665,6 @@ function endGame(gameId: string, io: Server, state: GameState): void {
   console.log(`╚════════════════════════════════════════════╝`)
 }
 
-/** Send what the AIs learned. Only at game over, when it can't be exploited. */
 function sendReflections(gameId: string, io: Server, ended: GameState): void {
   const nameOf = (id: string) => ended.players.find(p => p.id === id)?.name
   const payload: AIReflectionPayload = { reflections: [] }
@@ -658,33 +689,46 @@ function sendReflections(gameId: string, io: Server, ended: GameState): void {
   console.log(`  💭 Sent ${payload.reflections.length} total AI reflection(s) to client (game over)`)
 }
 
-/**
- * Get a game moving again from whatever state it is in: first deal, return
- * after a pause, or a restart that restored it from Redis. Idempotent.
- */
 async function resumeGame(gameId: string, io: Server): Promise<void> {
   await withGameLock(gameId, () => {
     const state = getGame(gameId)
-    // Between the lobby and the table nobody is here: join_game will deal
     if (!state || viewerCount(gameId, io) === 0) return
     if (state.phase === 'waiting') startRound(gameId, io, state)
     else if (state.phase === 'showdown') settleShowdown(gameId, io, state)
+    else if (state.runout) { if (!runouts.has(gameId)) scheduleRunout(gameId, io, state) }
     else if (!turnTimers.has(gameId)) syncTurnTimer(gameId, state, io)
   })
   void runAITurns(gameId, io)
 }
 
-// Periodically clean up abandoned games (no action for > 1 hour)
+function isStalled(gameId: string, state: GameState): boolean {
+  if (state.phase === 'waiting') return true
+  if (state.phase === 'showdown') return !state.winners
+  return BETTING_PHASES.has(state.phase)
+    && !aiLoops.has(gameId) && !turnTimers.has(gameId) && !runouts.has(gameId)
+}
+
+function startWatchdog(io: Server) {
+  const tries = new WeakMap<GameState, number>()
+  setInterval(() => {
+    for (const state of getAllGames()) {
+      if (viewerCount(state.id, io) === 0 || !isStalled(state.id, state)) continue
+      if (Date.now() - state.lastActionAt < WATCHDOG_MS) continue
+      const n = (tries.get(state) ?? 0) + 1
+      if (n > WATCHDOG_TRIES) continue
+      tries.set(state, n)
+      console.warn(`[watchdog] ${state.id} stalled in ${state.phase} — restarting it (try ${n})`)
+      void resumeGame(state.id, io)
+    }
+  }, WATCHDOG_MS)
+}
+
 function startGameReaper(io: Server) {
   setInterval(async () => {
     const now = Date.now()
     for (const state of getAllGames()) {
       if (now - state.lastActionAt > GAME_TTL_MS) {
-        // Acquire the per-game lock so we don't race with an in-flight
-        // AI turn or player action that's mutating this game.
         await withGameLock(state.id, () => {
-          // Re-check after acquiring lock — the game may have had new
-          // activity or been deleted while we were waiting.
           const fresh = getGame(state.id)
           if (!fresh || now - fresh.lastActionAt <= GAME_TTL_MS) return
 
@@ -694,12 +738,11 @@ function startGameReaper(io: Server) {
         })
       }
     }
-  }, 5 * 60 * 1000) // run every 5 minutes
+  }, 5 * 60 * 1000)
 }
 
-// Periodically clean up unverified users whose tokens have expired
 function startUnverifiedUserCleanup() {
-  const CLEANUP_INTERVAL = 15 * 60 * 1000  // every 15 minutes
+  const CLEANUP_INTERVAL = 15 * 60 * 1000
   const run = async () => {
     try {
       const result = await cleanupUnverifiedUsers()
@@ -710,26 +753,21 @@ function startUnverifiedUserCleanup() {
       console.error('[cleanup] failed:', (err as Error).message)
     }
   }
-  // First run 1 minute after server starts
   setTimeout(run, 60_000)
   setInterval(run, CLEANUP_INTERVAL)
 }
 
-// ─── Server bootstrap ─────────────────────────────────────────────────────────
-
 app.prepare().then(async () => {
-  // Restore any active games + AI memory from Redis (survives server restarts)
   await rehydrateFromRedis()
   await rehydrateAIMemory()
 
   const handle     = app.getRequestHandler()
-  const noCachePages = new Set(['/signup', '/login', '/verify'])
+  const noCachePages = new Set(['/signup', '/login', '/verify', '/forgot-password', '/reset-password'])
   const httpServer = createServer((req, res) => {
     const pathname = (req.url || '').split('?')[0]
     if (noCachePages.has(pathname)) {
       res.setHeader('Cache-Control', 'no-store')
     }
-    // Security headers on every response (belt-and-suspenders with next.config.ts)
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('X-Frame-Options', 'DENY')
     if (!dev) {
@@ -738,8 +776,6 @@ app.prepare().then(async () => {
     handle(req, res)
   })
 
-  // CORS: in production, ALLOWED_ORIGIN must be explicitly set.
-  // In dev, fall back to localhost.
   if (!dev && !process.env.ALLOWED_ORIGIN) {
     console.error('❌ FATAL: ALLOWED_ORIGIN env var is required in production. Set it to your domain(s), comma-separated.')
     process.exit(1)
@@ -750,8 +786,7 @@ app.prepare().then(async () => {
     .filter(Boolean)
   const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
     cors: { origin: allowedOrigins, credentials: true },
-    // cors only covers HTTP polling. Browsers let any page open a WebSocket, so
-    // check Origin here too. Non-browser clients send none and still need a cookie.
+    maxHttpBufferSize: MAX_EVENT_BYTES,
     allowRequest: (req, done) => {
       const { origin, host } = req.headers
       const same = URL.canParse(origin ?? '') && new URL(origin!).host === host
@@ -759,15 +794,14 @@ app.prepare().then(async () => {
     },
   })
 
-  // ── Socket authentication ────────────────────────────────────────────────
-  // The socket triggers paid LLM calls, so every connection must carry a valid
-  // NextAuth session cookie. Anonymous connections are rejected at handshake.
   io.use(async (socket, next) => {
     try {
       const session = await getSocketSession(socket.handshake.headers.cookie)
       if (!session) {
         return next(new Error('unauthorized'))
       }
+      const open = [...io.sockets.sockets.values()].filter(s => (s.data as { userId?: string }).userId === session.userId)
+      if (open.length >= MAX_SOCKETS_PER_USER) return next(new Error('Too many open tabs'))
       ;(socket.data as { userId?: string; userName?: string }).userId = session.userId
       ;(socket.data as { userId?: string; userName?: string }).userName = session.userName
       next()
@@ -776,12 +810,16 @@ app.prepare().then(async () => {
     }
   })
 
-  // Track create_game rate per socket: { count, windowStart }
-  const createRateMap = new Map<string, { count: number; windowStart: number }>()
+  onSessionsRevoked(userId => {
+    for (const s of io.sockets.sockets.values()) {
+      if ((s.data as { userId?: string }).userId === userId) s.disconnect(true)
+    }
+  })
+
   startGameReaper(io)
+  startWatchdog(io)
   startUnverifiedUserCleanup()
 
-  /** One table per socket: a game left behind must be able to notice it is alone */
   function leaveOldRoom(socket: Socket, gameId: string): void {
     const old = (socket.data as { gameId?: string }).gameId
     if (!old || old === gameId) return
@@ -790,38 +828,29 @@ app.prepare().then(async () => {
   }
 
   io.on('connection', socket => {
-    // Use the direct TCP connection address — x-forwarded-for is trivially
-    // spoofable unless a trusted reverse proxy strips and re-sets it.
-    // When behind a proxy, set TRUSTED_PROXY=1 to read the header.
     const clientIp = proxyIsTrusted()
-      ? ((socket.handshake.headers['x-forwarded-for'] as string)?.split(',').at(-1)!.trim() ?? socket.handshake.address)
+      ? clientIpFrom({ headers: new Headers(socket.handshake.headers as Record<string, string>) })
       : socket.handshake.address
+    const userId = (socket.data as { userId?: string }).userId ?? ''
+
+    socket.use((_event, next) => {
+      if (rateLimit(`events:${userId}`, RATE_MAX_EVENTS, RATE_WINDOW_MS).allowed) next()
+      else socket.disconnect(true)
+    })
 
     console.log(`[socket] connected: ${socket.id} ip: ${clientIp}`)
 
-    // ── create_game ────────────────────────────────────────────────────────────
     socket.on('create_game', async (opts: unknown) => {
-      // Rate limiting per socket
-      const now  = Date.now()
-      const rate = createRateMap.get(socket.id) ?? { count: 0, windowStart: now }
-      if (now - rate.windowStart > RATE_WINDOW_MS) {
-        rate.count = 0; rate.windowStart = now
-      }
-      rate.count++
-      createRateMap.set(socket.id, rate)
-      if (rate.count > RATE_MAX_CREATES) {
+      if (!rateLimit(`create:${userId}`, RATE_MAX_CREATES, RATE_WINDOW_MS).allowed) {
         socket.emit('game_error', 'Too many games created. Wait a moment.')
         return
       }
 
-      // IP-level game cap
-      const ipGames = gamesPerIp.get(clientIp) ?? new Set()
-      if (ipGames.size >= MAX_GAMES_PER_IP) {
-        socket.emit('game_error', 'Too many active games from your connection.')
+      if (tooManyGames(clientIp, userId)) {
+        socket.emit('game_error', 'You have too many active games. Leave one first.')
         return
       }
 
-      // Validate options
       const validated = validateCreateOpts(opts)
       if (typeof validated === 'string') {
         socket.emit('game_error', validated)
@@ -829,10 +858,7 @@ app.prepare().then(async () => {
       }
 
       const gameId = nanoid(8)
-      const userId = (socket.data as { userId?: string }).userId ?? ''
 
-      // BYOK gate: EVERY AI seat requires the owner's saved API key + model.
-      // Server env keys are never used for gameplay — no config, no seat.
       for (const ai of validated.selectedAIs) {
         const rt = await resolveProviderRuntime(userId, ai)
         if (!rt?.apiKey || !rt.model) {
@@ -841,8 +867,13 @@ app.prepare().then(async () => {
         }
       }
 
+      if (tooManyGames(clientIp, userId)) {
+        socket.emit('game_error', 'You have too many active games. Leave one first.')
+        return
+      }
+
       const state  = createGame(validated, gameId, userId)
-      setGameForce(gameId, state) // always persist on creation
+      setGameForce(gameId, state)
 
       const playerNames = state.players.map(p => p.name).join(' vs ')
       console.log(`\n╔════════════════════════════════════════════╗`)
@@ -851,10 +882,8 @@ app.prepare().then(async () => {
       console.log(`║  Stack: ${validated.startingStack} | Blinds: ${validated.smallBlind}/${validated.bigBlind}`)
       console.log(`╚════════════════════════════════════════════╝`)
 
-      // Log AI connection status so user can verify keys
       logAIConnectionStatus(validated.selectedAIs)
 
-      // Look the set up again: it may have been replaced during the awaits above
       gamesPerIp.set(clientIp, (gamesPerIp.get(clientIp) ?? new Set()).add(gameId))
       gameToIp.set(gameId, clientIp)
 
@@ -867,12 +896,9 @@ app.prepare().then(async () => {
       socket.emit('game_state', buildClientState(state, humanPlayerId))
       socket.emit('game_created', gameId)
 
-      // Decouple startRound from the emit — give the client time to
-      // receive game_created and redirect before AI turns block the loop
       setTimeout(() => void resumeGame(gameId, io), 200)
     })
 
-    // ── join_game ──────────────────────────────────────────────────────────────
     socket.on('join_game', (rawGameId: unknown, rawPlayerId: unknown) => {
       if (!isValidGameId(rawGameId)) {
         socket.emit('game_error', 'Invalid game ID')
@@ -892,22 +918,18 @@ app.prepare().then(async () => {
         return
       }
 
-      // ★ Verify game ownership — only the user who created the game can join it
       const socketUserId = (socket.data as { userId?: string }).userId
       if (state.userId && socketUserId !== state.userId) {
         socket.emit('game_error', 'Not your game')
         return
       }
 
-      // Determine effective player ID
       let effectivePlayerId = playerId
       if (playerId) {
         const player = state.players.find(p => p.id === playerId)
         if (!player || player.isAI) {
-          // No matching human player — check if this is a watch-only game (all players are AI)
           const hasHuman = state.players.some(p => !p.isAI)
           if (!hasHuman) {
-            // Allow joining as spectator
             effectivePlayerId = ''
           } else {
             socket.emit('game_error', 'Cannot join as this player')
@@ -922,7 +944,6 @@ app.prepare().then(async () => {
       ;(socket.data as { playerId?: string; gameId?: string }).gameId   = gameId
       socket.emit('game_state', buildClientState(state, effectivePlayerId))
 
-      // Bring this client up to date with the turn in progress
       const loop  = aiLoops.get(gameId)
       const timer = turnTimers.get(gameId)
       if (loop?.playerId && loop.playerId === state.players[state.currentTurnIdx]?.id) {
@@ -940,7 +961,6 @@ app.prepare().then(async () => {
       void resumeGame(gameId, io)
     })
 
-    // ── player_action ──────────────────────────────────────────────────────────
     socket.on('player_action', async (payload: unknown) => {
       if (!payload || typeof payload !== 'object') {
         socket.emit('game_error', 'Malformed action')
@@ -948,7 +968,6 @@ app.prepare().then(async () => {
       }
       const p = payload as Record<string, unknown>
 
-      // Validate gameId and playerId from payload
       if (!isValidGameId(p.gameId))   { socket.emit('game_error', 'Invalid game ID'); return }
       if (!isValidPlayerId(p.playerId)) { socket.emit('game_error', 'Invalid player ID'); return }
       if (!VALID_ACTIONS.has(p.action as string)) { socket.emit('game_error', 'Invalid action'); return }
@@ -960,13 +979,11 @@ app.prepare().then(async () => {
 
       if (!isValidAmount(amount)) { socket.emit('game_error', 'Invalid amount'); return }
 
-      // ★ CRITICAL: verify the socket owns this playerId
       const socketData = socket.data as { playerId?: string; gameId?: string }
       if (socketData.playerId !== playerId) {
         socket.emit('game_error', 'Not authorised to act for this player')
         return
       }
-      // ★ CRITICAL: verify the socket is in the correct game
       if (socketData.gameId !== gameId) {
         socket.emit('game_error', 'Not in this game')
         return
@@ -975,13 +992,11 @@ app.prepare().then(async () => {
       await withGameLock(gameId, () => {
         const state = getGame(gameId)
         if (!state) { socket.emit('game_error', 'Game not found'); return }
-        if (!BETTING_PHASES.has(state.phase)) { socket.emit('game_error', 'No action to take right now'); return }
+        if (!BETTING_PHASES.has(state.phase) || state.runout) { socket.emit('game_error', 'No action to take right now'); return }
         if (state.players[state.currentTurnIdx]?.isAI) { socket.emit('game_error', 'AI is still thinking'); return }
 
-        // The turn timer keeps running if the action is rejected; committing
-        // the new state replaces it
         try {
-          commitState(gameId, io, processAction(state, playerId, action, Math.floor(amount)))
+          commitState(gameId, io, playAction(state, playerId, action, Math.floor(amount)))
         } catch (err) {
           socket.emit('game_error', (err as Error).message)
         }
@@ -989,7 +1004,6 @@ app.prepare().then(async () => {
       void runAITurns(gameId, io)
     })
 
-    // ── next_round ───────────────────────────────────────────────────────────
     socket.on('next_round', async (rawGameId: unknown, seenAt?: unknown) => {
       if (!isValidGameId(rawGameId)) {
         socket.emit('game_error', 'Invalid game ID')
@@ -1002,7 +1016,6 @@ app.prepare().then(async () => {
         return
       }
 
-      // ★ Verify game ownership — only the user who created the game can advance rounds
       const socketUserId = (socket.data as { userId?: string }).userId
       const state = getGame(gameId)
       if (state?.userId && socketUserId !== state.userId) {
@@ -1010,54 +1023,44 @@ app.prepare().then(async () => {
         return
       }
 
-      // Wrap in mutex — prevents double-click race where two calls both see
-      // phase === 'showdown' before either completes. The second call will
-      // wait, then find phase !== 'showdown' and exit harmlessly.
-      // seenAt names the hand on the client's screen: when the next deal settles
-      // at once, a duplicate click must not skip its result.
       await withGameLock(gameId, () => {
         if (seenAt === undefined || seenAt === getGame(gameId)?.lastActionAt) handleNextRound(gameId, io)
       })
       void runAITurns(gameId, io)
     })
 
-    // ── leave_game — user clicked LEAVE, end the game immediately ────────────
     socket.on('leave_game', async (rawGameId: unknown) => {
       if (!isValidGameId(rawGameId)) return
       const gameId = rawGameId as string
       const socketData = socket.data as { playerId?: string; gameId?: string }
       if (socketData.gameId !== gameId) return
 
-      // Verify ownership
       const socketUserId = (socket.data as { userId?: string }).userId
       const state = getGame(gameId)
       if (!state) return
       if (state.userId && socketUserId !== state.userId) return
 
       await withGameLock(gameId, () => {
-        // The leaver doesn't need the game-over screen
         socket.leave(gameId)
 
         const fresh = getGame(gameId)
-        if (!fresh || fresh.phase === 'ended') return // already recorded
+        if (!fresh || fresh.phase === 'ended') return
 
         endGame(gameId, io, fresh)
         io.socketsLeave(gameId)
 
-        // Delete game after short delay (allow final state to be received)
         setTimeout(() => deleteGame(gameId), 5000)
         console.log(`[game] Player left — ended game ${gameId}`)
       })
     })
 
-    // ── send_chat (human player chat) ──────────────────────────────────────────
     socket.on('send_chat', (payload: unknown) => {
       if (!payload || typeof payload !== 'object') return
       const p = payload as Record<string, unknown>
       if (!isValidGameId(p.gameId) || typeof p.message !== 'string') return
 
       const gameId  = p.gameId as string
-      if (!rateLimit(`chat:${socket.id}`, 8, 10_000).allowed) { socket.emit('game_error', 'Slow down a little'); return }
+      if (!rateLimit(`chat:${userId}`, 8, 10_000).allowed) { socket.emit('game_error', 'Slow down a little'); return }
       const message = sanitizeChatMessage((p.message as string))
       if (!message) { socket.emit('game_error', 'That message could not be sent'); return }
 
@@ -1069,8 +1072,6 @@ app.prepare().then(async () => {
 
       const player = state.players.find(pl => pl.id === socketData.playerId)
 
-      // Watch mode: the human isn't seated (playerId is ''), but they can
-      // still chat as a spectator using their session display name.
       if (!player && !state.watchOnly) return
       const senderName = player?.name
         ?? sanitizeName((socket.data as { userName?: string }).userName)
@@ -1084,18 +1085,16 @@ app.prepare().then(async () => {
         ts: Date.now(),
       }
       io.to(gameId).emit('ai_chat', chatMsg)
-      // The AIs' memory of an ended game is already gone
-      if (state.phase !== 'ended') addChatMessage(gameId, senderName, message)
-      console.log(`[CHAT] 💬 ${senderName}: "${message}"`)
+      if (state.phase !== 'ended') {
+        addChatMessage(gameId, senderName, message)
+        void tableTalk(gameId, io, 'chat')
+      }
     })
 
     socket.on('disconnect', () => {
-      createRateMap.delete(socket.id)
       const socketData = socket.data as { playerId?: string; gameId?: string }
       const disconnectedGameId = socketData.gameId
 
-      // Last one out pauses the game: no auto-call, and runAITurns stops by
-      // itself. Another open tab keeps it going.
       if (disconnectedGameId && viewerCount(disconnectedGameId, io) === 0) {
         clearTurnTimer(disconnectedGameId)
         console.log(`[socket] all players left game ${disconnectedGameId} — paused`)
@@ -1110,27 +1109,21 @@ app.prepare().then(async () => {
     console.log(`PokerLLM running on http://localhost:${port}`)
   })
 
-  // ─── Graceful shutdown ─────────────────────────────────────────────────────
-  // On SIGTERM/SIGINT: persist games, then exit immediately.
-  // In dev mode we skip the AI-turn wait entirely — fast restarts matter more.
-
   let shuttingDown = false
 
   async function gracefulShutdown(signal: string) {
     if (shuttingDown) {
-      // Second Ctrl+C → force exit immediately
       console.log('\n[shutdown] Forced exit.')
       process.exit(1)
     }
     shuttingDown = true
     console.log(`\n[shutdown] ${signal} received — shutting down...`)
 
-    // 1. Clear all turn timers immediately
+    for (const gameId of runouts.keys()) clearRunout(gameId)
     for (const gameId of turnTimers.keys()) {
       clearTurnTimer(gameId)
     }
 
-    // 2. Force-persist all active games to Redis (best-effort, 3s max)
     try {
       await Promise.race([
         persistAllGames(),
@@ -1141,8 +1134,6 @@ app.prepare().then(async () => {
       console.warn('[shutdown] Redis persist failed — continuing exit')
     }
 
-    // 3. Exit immediately — don't wait for io.close()/httpServer.close()
-    //    which can hang on open WebSocket connections
     console.log('[shutdown] Goodbye.')
     process.exit(0)
   }

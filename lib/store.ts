@@ -1,13 +1,10 @@
 import type { GameState } from '@/types/poker'
 import { getRedis, isRedisReady, waitForRedis } from '@/lib/redis'
 
-// ─── In-memory cache (fast synchronous access for game engine) ───────────────
 const games = new Map<string, GameState>()
 
 const GAME_PREFIX = 'pokerllm:game:'
-const GAME_TTL = 60 * 60 // 1 hour TTL in Redis
-
-// ─── Background persistence (non-blocking) ───────────────────────────────────
+const GAME_TTL = 60 * 60
 
 async function persistToRedis(gameId: string, state: GameState): Promise<void> {
   const r = getRedis()
@@ -27,11 +24,6 @@ function deleteFromRedis(gameId: string): void {
   })
 }
 
-// ─── Persistence control ────────────────────────────────────────────────────
-// Every change reaches Redis, so a crash resumes the hand that was in play.
-// Serializing the whole state is not free, so bursts collapse into one trailing
-// write per game. Showdown and game end are written at once.
-
 const PERSIST_DEBOUNCE_MS = 250
 const pendingWrites = new Map<string, ReturnType<typeof setTimeout>>()
 
@@ -46,8 +38,6 @@ function flushWrite(gameId: string): Promise<void> {
   return state ? persistToRedis(gameId, state) : Promise.resolve()
 }
 
-// ─── Public API (stays synchronous — no call sites need to change) ───────────
-
 export function getGame(gameId: string): GameState | undefined {
   return games.get(gameId)
 }
@@ -61,13 +51,11 @@ export function setGame(gameId: string, state: GameState): void {
   }
 }
 
-/** Persist right away instead of waiting for the debounce (game creation). */
 export function setGameForce(gameId: string, state: GameState): void {
   games.set(gameId, state)
   void flushWrite(gameId)
 }
 
-/** Write every game now and wait for Redis to confirm (shutdown). */
 export async function persistAllGames(): Promise<void> {
   await Promise.all([...games.keys()].map(flushWrite))
 }
@@ -85,8 +73,6 @@ export function getAllGames(): GameState[] {
 export function gameExists(gameId: string): boolean {
   return games.has(gameId)
 }
-
-// ─── Rehydration (call once on server boot) ──────────────────────────────────
 
 export async function rehydrateFromRedis(): Promise<number> {
   const ready = await waitForRedis(3000)

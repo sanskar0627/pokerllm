@@ -1,17 +1,11 @@
 import Redis from 'ioredis'
 
-/**
- * Shared Redis client — single connection used by store.ts, llmOrchestrator.ts, etc.
- * Gracefully degrades: if Redis is unavailable, all operations are no-ops.
- * It never stops reconnecting, so persistence resumes by itself after an outage.
- */
-
 const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379'
 const MAX_RETRY_DELAY_MS = 30_000
 
 let redis: Redis | null = null
 let redisReady = false
-let outageLogged = false  // one log line per outage, not one per retry
+let outageLogged = false
 
 function logOutage(message: string): void {
   if (outageLogged) return
@@ -27,8 +21,6 @@ export function getRedis(): Redis | null {
       retryStrategy: (times) => Math.min(times * 200, MAX_RETRY_DELAY_MS),
       lazyConnect: true,
     })
-    // 'ready', not 'connect': only then has Redis accepted the password and
-    // finished loading its data
     redis.on('ready', () => {
       redisReady = true
       outageLogged = false
@@ -41,7 +33,7 @@ export function getRedis(): Redis | null {
       if (redisReady) logOutage('[redis] Connection lost — running in-memory only, reconnecting')
       redisReady = false
     })
-    redis.connect().catch(() => { /* reported by the 'error' handler */ })
+    redis.connect().catch(() => { })
     return redis
   } catch {
     console.warn('[redis] Init failed — running in-memory only')
@@ -53,9 +45,6 @@ export function isRedisReady(): boolean {
   return redisReady
 }
 
-/**
- * Wait for Redis connection (max waitMs). Returns true if connected.
- */
 export async function waitForRedis(waitMs = 3000): Promise<boolean> {
   const r = getRedis()
   if (!r) return false
