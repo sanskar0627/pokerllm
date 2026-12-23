@@ -67,12 +67,14 @@ export class Stack {
   private server?: Subprocess
   readonly dbFile: string
   readonly serverLog: string
+  readonly outbox: string
   private schema: ReturnType<typeof parseSchema>
 
   constructor(readonly repo: string, readonly dir: string, private env: Record<string, string> = {}) {
     mkdirSync(dir, { recursive: true })
     this.dbFile = join(dir, 'db.json')
     this.serverLog = join(dir, 'server.log')
+    this.outbox = join(dir, 'outbox.jsonl')
     this.schema = parseSchema(readFileSync(join(repo, 'prisma/schema.prisma'), 'utf8'))
   }
 
@@ -124,6 +126,7 @@ export class Stack {
         TRUSTED_PROXY: '1',
         NEXT_TELEMETRY_DISABLED: '1',
         AI_BANTER: 'off',
+        NEXT_PUBLIC_SENTRY_DSN: '', OWNER_EMAIL: '', RESEND_API_KEY: '', E2E_OUTBOX: this.outbox,
         AI_SAFETY_NET: 'off',
         RUNOUT_PAUSE_MS: '40',
         E2E_DB_FILE: this.dbFile, ...this.env,
@@ -147,6 +150,10 @@ export class Stack {
   }
 
   db(): Db { return loadDb(this.schema, this.dbFile) }
+  sent(kind: 'mail' | 'sentry'): string[] {
+    if (!existsSync(this.outbox)) return []
+    return readFileSync(this.outbox, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(e => e.kind === kind).map(e => e.body)
+  }
   log(): string { return readFileSync(this.serverLog, 'utf8') }
   serverAlive(): boolean { return this.server?.exitCode === null }
 

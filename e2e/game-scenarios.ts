@@ -534,4 +534,53 @@ const U: Scenario = {
   },
 }
 
-export const GAME_SCENARIOS = [N, O, P, Q, R, T, S, U]
+const OWNER = 'owner@example.test'
+const V: Scenario = {
+  id: 'v', title: 'the owner hears about new players, Sentry hears about errors', timeoutMs: 120_000,
+  env: {
+    OWNER_EMAIL: OWNER, RESEND_API_KEY: 're_e2e', E2E_SENTRY: '1',
+    E2E_PATCH: JSON.stringify([[
+      "if (state.players[state.currentTurnIdx]?.isAI) {",
+      "if (amount === 777) throw new Error('boom sk-AbCdEf123456789xyz mina@example.com')\n        if (state.players[state.currentTurnIdx]?.isAI) {",
+    ]]),
+  },
+  async run(c) {
+    const base = `http://localhost:${c.s.port}`
+    const toOwner = () => c.s.sent('mail').map(b => JSON.parse(b)).filter(m => m.to[0] === OWNER)
+    const jar = new Map<string, string>()
+    const call = async (path: string, init: RequestInit = {}) => {
+      const res = await fetch(`${base}${path}`, { redirect: 'manual', ...init, headers: { origin: base, cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; '), ...init.headers } })
+      for (const line of res.headers.getSetCookie()) { const [k, ...v] = line.split(';')[0].split('='); jar.set(k, v.join('=')) }
+      return res
+    }
+    const json = { 'content-type': 'application/json' }
+    const signup = await call('/api/auth/signup', { method: 'POST', headers: json, body: JSON.stringify({ name: '<b>Zed</b> & co', email: 'zed@example.test', password: 'Correct-Horse-9' }) })
+    const { verifyToken } = await signup.json() as { verifyToken: string }
+    c.check('a signup alone sends nothing: the address is not proven yet', toOwner().length === 0 && !!verifyToken)
+    const { csrfToken } = await (await call('/api/auth/csrf')).json() as { csrfToken: string }
+    await call('/api/auth/callback/verify-token', { method: 'POST', body: new URLSearchParams({ csrfToken, token: verifyToken }) })
+    const [joined] = await until('the joined mail', 10_000, () => toOwner().length ? toOwner() : null)
+    c.check('verifying sends "New player joined"', joined.subject.startsWith('New player joined') && joined.html.includes('zed@example.test'), joined.subject)
+    c.check('a name cannot inject html', !joined.html.includes('<b>Zed') && joined.html.includes('&lt;b&gt;Zed'))
+
+    const x = await c.client('u2')
+    await x.create(['claude', 'grok'], { human: 'Mina' })
+    const [, seated] = await until('the first game mail', 10_000, () => toOwner().length > 1 ? toOwner() : null)
+    c.check('a first game sends "New player is at the table"', seated.subject === 'New player is at the table: Mina' && seated.html.includes('Claude, Grok'), seated.subject)
+
+    await until('my turn', 20_000, () => x.myTurn())
+    x.action('raise', 777)
+    const [event] = await until('the error report', 10_000, () => { const all = c.s.sent('sentry').filter(b => b.includes('boom')); return all.length ? all : null })
+    c.check('the error reaches Sentry with its stack', event.includes('server.ts') && event.includes('"where":"game"'))
+    c.check('without keys, emails or cards', !/sk-Ab|mina@|"cookie"|[♠♥♦♣]/.test(event), event.slice(0, 1500))
+    c.check('and the game goes on', x.myTurn())
+
+    x.leave()
+    await until('the record', 5000, () => recordsOf(c, x.gameId).length)
+    await x.create(['claude'], { human: 'Mina' })
+    await sleep(1500)
+    c.check('a second game sends nothing', toOwner().length === 2, toOwner().map(m => m.subject))
+  },
+}
+
+export const GAME_SCENARIOS = [N, O, P, Q, R, T, S, U, V]
