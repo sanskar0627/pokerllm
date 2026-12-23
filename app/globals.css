@@ -348,6 +348,48 @@ input[type='number'] {
 .glow-green { box-shadow: 0 0 24px rgba(0,255,136,0.8), 0 0 40px rgba(0,255,136,0.4); }
 .glow-gold  { box-shadow: 0 0 32px rgba(255,215,0,0.7), 0 0 64px rgba(255,215,0,0.4); }
 
+.gem { perspective: 600px; }
+.gem-turn {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transition: transform 0.38s cubic-bezier(0.34, 1.4, 0.5, 1);
+}
+.gem:active:enabled .gem-turn { scale: 0.95; }
+.gem-armed { transform: rotateX(180deg); }
+.gem-face {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-size: 100% 100%;
+  backface-visibility: hidden;
+}
+.gem-back { transform: rotateX(180deg); }
+.gem-fuse {
+  position: absolute;
+  bottom: 23%;
+  left: 27%;
+  right: 27%;
+  height: 3px;
+  background: #ff3b30;
+  box-shadow: 0 0 6px #ff7a3b;
+  animation: fuse 4s linear forwards;
+}
+@keyframes fuse {
+  from { transform: scaleX(1); }
+  to   { transform: scaleX(0); }
+}
+.coin-pop {
+  opacity: 0;
+  animation: coin-pop 0.75s cubic-bezier(0.2, 0.7, 0.4, 1) forwards;
+}
+@keyframes coin-pop {
+  0%   { opacity: 0; transform: translate(0, 0) scale(0.5); }
+  20%  { opacity: 1; }
+  60%  { opacity: 1; transform: translate(var(--x), var(--y)) scale(1) rotate(160deg); }
+  100% { opacity: 0; transform: translate(calc(var(--x) * 1.25), calc(var(--y) + 34px)) scale(0.9) rotate(280deg); }
+}
+
 @keyframes slide-in-right {
   0%   { transform: translateX(120%); opacity: 0; }
   100% { transform: translateX(0); opacity: 1; }

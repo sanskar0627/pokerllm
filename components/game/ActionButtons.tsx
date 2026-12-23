@@ -16,13 +16,22 @@ export function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
 }
 
-function ImageButton({ name, label, shortcut, onClick, disabled, pressed, children }: {
-  name:      'fold' | 'call' | 'raise' | 'allin'
+function Key({ children }: { children: string }) {
+  return (
+    <kbd aria-hidden className="absolute z-10 right-1.5 bottom-1 hidden lg:pointer-fine:block rounded bg-black/55 px-1 font-game font-bold text-[10px] leading-[14px] text-white/90">
+      {children}
+    </kbd>
+  )
+}
+
+function ImageButton({ name, label, shortcut, onClick, disabled, pressed, dim, children }: {
+  name:      'fold' | 'call' | 'raise'
   label:     string
   shortcut:  string
   onClick:   () => void
   disabled?: boolean
   pressed?:  boolean
+  dim?:      boolean
   children?: React.ReactNode
 }) {
   return (
@@ -31,29 +40,26 @@ function ImageButton({ name, label, shortcut, onClick, disabled, pressed, childr
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
+      aria-disabled={dim || undefined}
       aria-keyshortcuts={shortcut}
       aria-expanded={pressed}
       className={`relative group flex-1 min-w-0 h-12 sm:h-14 overflow-hidden rounded-lg sm:rounded-xl transition-all touch-manipulation
-        ${disabled ? 'opacity-35 cursor-not-allowed' : 'active:scale-95 hover:brightness-110'}`}
+        ${disabled || dim ? 'opacity-35 cursor-not-allowed' : 'active:scale-95 hover:brightness-110'}`}
     >
       <span
         className="absolute inset-0 bg-center bg-[length:100%_100%]"
         style={{ backgroundImage: `url(/images/buttons/${name}-btn.webp)` }}
       />
-      {name !== 'allin' && (
-        <span
-          className="absolute inset-0 bg-center bg-[length:100%_100%] hidden group-active:group-enabled:block"
-          style={{ backgroundImage: `url(/images/buttons/${name}-btn-pressed.webp)` }}
-        />
-      )}
+      <span
+        className="absolute inset-0 bg-center bg-[length:100%_100%] hidden group-active:group-enabled:block"
+        style={{ backgroundImage: `url(/images/buttons/${name}-btn-pressed.webp)` }}
+      />
       {children && (
         <span className="relative z-10 flex flex-col items-center justify-center w-full h-full px-1 font-pixel text-[9px] sm:text-[10px] leading-[1.35] text-white [text-shadow:0_1px_0_#000,0_0_4px_#000,0_0_4px_#000]">
           {children}
         </span>
       )}
-      <kbd aria-hidden className="absolute z-10 right-1.5 bottom-1 hidden lg:pointer-fine:block rounded bg-black/55 px-1 font-game font-bold text-[10px] leading-[14px] text-white/90">
-        {shortcut}
-      </kbd>
+      <Key>{shortcut}</Key>
     </button>
   )
 }
@@ -103,7 +109,7 @@ export function ActionButtons({ gameState, playerId, connected, onAction, onLeav
           onClick={onLeave}
           className="shrink-0 h-9 px-3 sm:px-4 rounded-lg border border-white/30 bg-white/10 font-game font-bold text-[12px] sm:text-[13px] text-white hover:bg-white/20 active:scale-95 transition"
         >
-          Leave table
+          New game
         </button>
       </div>
     )
@@ -132,7 +138,6 @@ export function ActionButtons({ gameState, playerId, connected, onAction, onLeav
     <ActionBar
       key={`${gameState.roundNumber}-${gameState.phase}-${gameState.log.length}`}
       gameState={gameState}
-      playerId={playerId}
       legal={getLegalActions(gameState, playerId)}
       stack={player.stack}
       connected={connected}
@@ -141,11 +146,12 @@ export function ActionButtons({ gameState, playerId, connected, onAction, onLeav
   )
 }
 
-const BOUNCE_MS = 350
+const CONFIRM_MS = 4000
+const BOUNCE_MS  = 350
+const SETTLE_MS  = 400
 
-function ActionBar({ gameState, playerId, legal, stack, connected, onAction }: {
+function ActionBar({ gameState, legal, stack, connected, onAction }: {
   gameState: ClientGameState
-  playerId:  string
   legal:     LegalActions
   stack:     number
   connected: boolean
@@ -154,6 +160,27 @@ function ActionBar({ gameState, playerId, legal, stack, connected, onAction }: {
   const [showRaise, setShowRaise] = useState<false | 'mouse' | 'key'>(false)
   const [armedAt, setArmedAt] = useState(0)
   const [sent, setSent] = useState(false)
+  const [settled, setSettled] = useState(false)
+
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(true), SETTLE_MS)
+    return () => clearTimeout(t)
+  }, [])
+
+  const [hint, setHint] = useState('')
+  const [foldArmed, setFoldArmed] = useState(false)
+
+  useEffect(() => {
+    if (!armedAt) return
+    const t = setTimeout(() => setArmedAt(0), CONFIRM_MS)
+    return () => clearTimeout(t)
+  }, [armedAt])
+
+  useEffect(() => {
+    if (!hint) return
+    const t = setTimeout(() => { setHint(''); setFoldArmed(false) }, 3500)
+    return () => clearTimeout(t)
+  }, [hint])
 
   useEffect(() => {
     if (!sent) return
@@ -161,29 +188,43 @@ function ActionBar({ gameState, playerId, legal, stack, connected, onAction }: {
     return () => clearTimeout(t)
   }, [sent])
 
+  const raiseForm = useRef<HTMLFormElement>(null)
   const { callAmount, canCheck, canCall, canRaise, maxRaiseTo } = legal
   const allInIsCall = !canRaise && canCall && callAmount >= stack
   const locked   = sent || !connected
   const canPass  = !locked && (canCheck || canCall)
+  const whyNoRaise = stack <= callAmount
+    ? 'Calling already takes all your chips, so there is nothing left to raise.'
+    : gameState.players.filter(p => p.isActive && !p.folded && p.stack > 0).length <= 1
+      ? 'Everyone else is all in. Just call or fold.'
+      : 'That last raise was too small to raise again. Call or fold.'
   const canAllIn = !locked && (canRaise || allInIsCall)
 
   function act(action: PlayerAction, amount?: number) {
-    if (locked) return
+    if (locked || !settled) return
     setSent(true)
     setShowRaise(false)
     setArmedAt(0)
     onAction(action, amount)
   }
 
-  const fold = () => act('fold')
+  const fold = () => {
+    if (canCheck && !foldArmed) {
+      if (settled) { setFoldArmed(true); setHint('Checking is free. Press fold again if you really want out.') }
+      return
+    }
+    act('fold')
+  }
   const pass = () => { if (canPass) act(canCheck ? 'check' : 'call') }
   const toggleRaise = (by: 'mouse' | 'key') => {
-    if (locked || !canRaise) return
+    if (locked) return
+    if (!canRaise) { setHint(whyNoRaise); return }
     setArmedAt(0)
     setShowRaise(v => v ? false : by)
   }
   function allIn() {
     if (!canAllIn) return
+    if (!settled) return
     if (!armedAt) { setShowRaise(false); setArmedAt(Date.now()); return }
     if (Date.now() - armedAt < BOUNCE_MS) return
     if (allInIsCall) act('call')
@@ -194,8 +235,9 @@ function ActionBar({ gameState, playerId, legal, stack, connected, onAction }: {
     function onKey(e: KeyboardEvent) {
       if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'Escape') { setShowRaise(false); setArmedAt(0); return }
-      if (isTyping(e.target)) return
-      const run = { f: fold, c: pass, r: () => toggleRaise('key'), a: allIn }[e.key.toLowerCase()]
+      if (isTyping(e.target) && !(e.target as HTMLElement).dataset.amount) return
+      const placeRaise = () => raiseForm.current?.requestSubmit()
+      const run = { f: fold, c: pass, r: showRaise ? placeRaise : () => toggleRaise('key'), a: allIn }[e.key.toLowerCase()]
       if (!run) return
       e.preventDefault()
       run()
@@ -206,8 +248,8 @@ function ActionBar({ gameState, playerId, legal, stack, connected, onAction }: {
 
   return (
     <>
-      <div className={`flex gap-1.5 sm:gap-4 w-full max-w-2xl mx-auto ${showRaise || armedAt ? 'invisible' : ''}`}>
-        <ImageButton name="fold" label="Fold" shortcut="F" onClick={fold} disabled={locked}>FOLD</ImageButton>
+      <div className={`flex gap-1.5 sm:gap-4 w-full max-w-2xl mx-auto ${showRaise ? 'invisible' : ''}`}>
+        <ImageButton name="fold" label="Fold" shortcut="F" onClick={fold} disabled={locked}>{foldArmed ? 'SURE?' : 'FOLD'}</ImageButton>
 
         <ImageButton
           name="call"
@@ -219,32 +261,24 @@ function ActionBar({ gameState, playerId, legal, stack, connected, onAction }: {
           {canCheck ? 'CHECK' : <><span>CALL</span><span>{callAmount.toLocaleString()}</span></>}
         </ImageButton>
 
-        <ImageButton name="raise" label="Raise" shortcut="R" onClick={() => toggleRaise('mouse')} disabled={locked || !canRaise} pressed={!!showRaise}>
+        <ImageButton name="raise" label="Raise" shortcut="R" onClick={() => toggleRaise('mouse')} disabled={locked} dim={!canRaise} pressed={!!showRaise}>
           RAISE
         </ImageButton>
 
-        <ImageButton
-          name="allin"
-          label="All in"
-          shortcut="A"
-          onClick={allIn}
-          disabled={!canAllIn}
-        />
+        <AllInButton armed={armedAt > 0} stack={stack} isCall={allInIsCall} disabled={!canAllIn} onClick={allIn} />
       </div>
 
-      {armedAt > 0 && (
-        <AllInPanel
-          stack={stack}
-          isCall={allInIsCall}
-          covered={gameState.players.some(p => p.id !== playerId && !p.folded && p.isActive && p.stack + p.bet >= stack + (gameState.players.find(q => q.id === playerId)?.bet ?? 0))}
-          disabled={locked}
-          onConfirm={allIn}
-          onCancel={() => setArmedAt(0)}
-        />
+      <p className="sr-only" role="status">{armedAt ? `Press all in again to bet all ${stack.toLocaleString()} chips` : ''}</p>
+
+      {hint && (
+        <p role="alert" className="absolute z-20 bottom-full mb-1.5 left-1/2 -translate-x-1/2 w-max max-w-[92vw] rounded-lg border border-amber-300/50 bg-[#33230a] px-3.5 py-2 font-game font-semibold text-[14px] text-amber-100 shadow-[0_6px_24px_rgba(0,0,0,0.6)] animate-fade-up">
+          {hint}
+        </p>
       )}
 
       {showRaise && canRaise && (
         <RaisePanel
+          form={raiseForm}
           gameState={gameState}
           legal={legal}
           focusAmount={showRaise === 'key'}
@@ -257,53 +291,57 @@ function ActionBar({ gameState, playerId, legal, stack, connected, onAction }: {
   )
 }
 
-function AllInPanel({ stack, isCall, covered, disabled, onConfirm, onCancel }: {
-  stack:     number
-  isCall:    boolean
-  covered:   boolean
-  disabled:  boolean
-  onConfirm: () => void
-  onCancel:  () => void
+const COINS = [
+  { x: -46, y: -58, d: 0 }, { x: -22, y: -78, d: 40 }, { x: 4, y: -66, d: 90 }, { x: 26, y: -82, d: 20 }, { x: 48, y: -56, d: 70 },
+]
+
+function AllInButton({ armed, stack, isCall, disabled, onClick }: {
+  armed:    boolean
+  stack:    number
+  isCall:   boolean
+  disabled: boolean
+  onClick:  () => void
 }) {
+  const chips = stack.toLocaleString()
   return (
-    <div
-      role="alertdialog"
-      aria-label={`Go all in with ${stack.toLocaleString()} chips?`}
-      className="absolute z-20 inset-x-0 bottom-0 mx-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-[#FFD700]/45 bg-[#140a24] shadow-[0_-10px_40px_rgba(0,0,0,0.75)] animate-fade-up"
-    >
-      <div className="absolute inset-y-0 left-0 w-1/2 bg-[radial-gradient(circle_at_0%_50%,rgba(168,85,247,0.28),transparent_70%)] pointer-events-none" />
-      <div className="relative flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-2.5 p-3 sm:py-3 sm:px-5">
-        <img src="/images/coin.png" alt="" className="hidden sm:block w-10 h-10 object-contain shrink-0" draggable={false} />
-        <div className="min-w-0 flex-1 basis-full sm:basis-auto">
-          <p className="font-game font-bold text-[16px] sm:text-[18px] leading-tight text-white">
-            {isCall ? 'Call with everything?' : 'Push all your chips in?'}
-          </p>
-          <p className="font-game text-[13px] leading-snug text-white/75">
-            {covered ? 'Lose this hand and you are out of the game.' : 'You have the most chips, so you stay in even if you lose.'}
-          </p>
+    <div className="relative flex-1 min-w-0 h-12 sm:h-14">
+      {armed && (
+        <div aria-hidden className="absolute inset-x-0 top-1/3 flex justify-center pointer-events-none">
+          {COINS.map(c => (
+            <img
+              key={c.x}
+              src="/images/coin.png"
+              alt=""
+              className="absolute w-5 h-5 coin-pop"
+              style={{ '--x': `${c.x}px`, '--y': `${c.y}px`, animationDelay: `${c.d}ms` } as React.CSSProperties}
+            />
+          ))}
         </div>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="flex-1 sm:flex-none h-12 px-5 rounded-xl border border-white/25 bg-white/[0.06] font-game font-bold text-[14px] text-white hover:bg-white/[0.12] active:scale-95 transition"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          autoFocus
-          disabled={disabled}
-          onClick={onConfirm}
-          className="flex-[2] sm:flex-none h-12 px-6 rounded-xl font-game font-bold text-[15px] text-white tabular-nums whitespace-nowrap bg-gradient-to-b from-[#a94bf0] to-[#7420bd] border border-[#d9a6ff]/60 shadow-[0_4px_18px_rgba(148,60,230,0.45),inset_0_1px_0_rgba(255,255,255,0.3)] hover:brightness-110 active:scale-95 transition disabled:opacity-50"
-        >
-          All in {stack.toLocaleString()}
-        </button>
-      </div>
+      )}
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={disabled}
+        aria-label={armed ? `Confirm all in: ${chips} chips` : 'All in'}
+        aria-keyshortcuts="A"
+        className={`gem group absolute inset-0 w-full touch-manipulation transition-[filter,opacity] ${disabled ? 'opacity-35 cursor-not-allowed' : 'hover:brightness-110'}`}
+      >
+        <span className={`gem-turn ${armed ? 'gem-armed' : ''}`}>
+          <span className="gem-face" style={{ backgroundImage: 'url(/images/buttons/allin-btn.webp)' }} />
+          <span className="gem-face gem-back flex flex-col items-center justify-center font-pixel text-white [text-shadow:0_1px_0_#2a1200,0_0_4px_#2a1200,0_0_4px_#2a1200]" style={{ backgroundImage: 'url(/images/buttons/allin-confirm-btn.webp)' }}>
+            <span className="text-[8px] sm:text-[9px] leading-none">{isCall ? 'CALL IT?' : 'CONFIRM'}</span>
+            <span className="mt-1 text-[8px] sm:text-[11px] leading-none tabular-nums">{chips}</span>
+            {armed && <span aria-hidden className="gem-fuse" style={{ animationDuration: `${CONFIRM_MS}ms` }} />}
+          </span>
+        </span>
+        <Key>A</Key>
+      </button>
     </div>
   )
 }
 
-function RaisePanel({ gameState, legal, focusAmount, disabled, onRaise, onCancel }: {
+function RaisePanel({ form, gameState, legal, focusAmount, disabled, onRaise, onCancel }: {
+  form:        React.RefObject<HTMLFormElement | null>
   gameState:   ClientGameState
   legal:       LegalActions
   focusAmount: boolean
@@ -314,7 +352,12 @@ function RaisePanel({ gameState, legal, focusAmount, disabled, onRaise, onCancel
   const { callAmount, minRaiseTo: minRaise, maxRaiseTo: maxRaise } = legal
   const bb = gameState.bigBlind
   const [raiseAmount, setRaiseAmount] = useState(minRaise)
-  const form = useRef<HTMLFormElement>(null)
+  const openedAt = useRef(0)
+  useEffect(() => { openedAt.current = performance.now() }, [])
+  function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (e.timeStamp - openedAt.current > BOUNCE_MS) onRaise(amount)
+  }
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -324,7 +367,7 @@ function RaisePanel({ gameState, legal, focusAmount, disabled, onRaise, onCancel
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
+  }, [form])
 
   const clamp = (v: number) => Math.max(minRaise, Math.min(maxRaise, Math.floor(v) || 0))
 
@@ -349,7 +392,7 @@ function RaisePanel({ gameState, legal, focusAmount, disabled, onRaise, onCancel
       ref={form}
       role="group"
       aria-label="Raise"
-      onSubmit={e => { e.preventDefault(); onRaise(amount) }}
+      onSubmit={submit}
       className="absolute z-20 inset-x-0 bottom-0 mx-auto w-full max-w-md lg:max-w-4xl flex flex-wrap items-center gap-2 lg:gap-3 rounded-xl border-2 border-[#FFD700]/50 bg-[#12091f] p-2 shadow-[0_-8px_32px_rgba(0,0,0,0.7)] animate-fade-up"
     >
       <div className="flex gap-1.5 w-full lg:w-auto">
@@ -389,6 +432,7 @@ function RaisePanel({ gameState, legal, focusAmount, disabled, onRaise, onCancel
           type="number"
           inputMode="numeric"
           aria-label="Raise to, in chips"
+          data-amount="true"
           min={0}
           autoFocus={focusAmount}
           onFocus={e => e.target.select()}
@@ -418,7 +462,7 @@ function RaisePanel({ gameState, legal, focusAmount, disabled, onRaise, onCancel
           onClick={onCancel}
           className="h-11 px-4 rounded-lg bg-black/60 border border-white/30 font-game font-bold text-[13px] text-white/90 hover:bg-white/10 transition active:scale-95"
         >
-          CANCEL
+          Cancel
         </button>
       </div>
     </form>

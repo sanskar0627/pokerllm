@@ -25,6 +25,7 @@ const UI_ASSETS = [
   '/images/buttons/raise-btn.webp',
   '/images/buttons/raise-btn-pressed.webp',
   '/images/buttons/allin-btn.webp',
+  '/images/buttons/allin-confirm-btn.webp',
 ]
 
 function decodeImage(url: string): Promise<void> {
