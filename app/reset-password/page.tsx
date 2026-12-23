@@ -41,20 +41,20 @@ export default function ResetPasswordPage() {
   }
 
   if (done) {
-    return <AuthShell title="Password changed" subtitle="Every device was signed out. Log in with your new password." footer={<AuthLink href="/login">Back to log in</AuthLink>}><></></AuthShell>
+    return <AuthShell art="signup" title="Password changed" subtitle="Every device was signed out. Log in with your new password." footer={<AuthLink href="/login">Back to log in</AuthLink>}><></></AuthShell>
   }
 
   if (token === '') {
     return (
-      <AuthShell title="This link is incomplete" subtitle="Open the link from the email again, or request a new one." footer={<AuthLink href="/login">Back to log in</AuthLink>}>
-        <p className="font-game text-[15px]"><AuthLink href="/forgot-password">Request a new link</AuthLink></p>
+      <AuthShell art="signup" title="This link is incomplete" subtitle="Open the link from the email again, or request a new one." footer={<AuthLink href="/login">Back to log in</AuthLink>}>
+        <p className="text-center text-[length:calc(var(--fs-s)+1px)]"><AuthLink href="/forgot-password">Request a new link</AuthLink></p>
       </AuthShell>
     )
   }
 
   return (
-    <AuthShell title="Choose a new password" subtitle="At least 8 characters. You will be signed out on every device." footer={<AuthLink href="/login">Back to log in</AuthLink>}>
-      <form onSubmit={handleSubmit} className="space-y-5">
+    <AuthShell art="signup" title="Choose a new password" subtitle="At least 8 characters. You will be signed out on every device." footer={<AuthLink href="/login">Back to log in</AuthLink>}>
+      <form onSubmit={handleSubmit} className="space-y-[var(--gap)]">
         <AuthField
           label="New password" type="password" value={password} onChange={e => setPassword(e.target.value)}
           minLength={8} autoComplete="new-password" placeholder="Your new password"

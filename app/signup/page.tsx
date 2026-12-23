@@ -17,7 +17,6 @@ export default function SignupPage() {
     const savedEmail = sessionStorage.getItem('signup_form_email')
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (savedName) setName(savedName)
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (savedEmail) setEmail(savedEmail)
   }, [])
 
@@ -71,7 +70,7 @@ export default function SignupPage() {
     >
       <GoogleButton busy={googleLoading} onClick={handleGoogleSignup} />
       <AuthDivider />
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} className="space-y-[var(--gap)]">
         <AuthField
           label="Name" type="text" value={name}
           onChange={e => setName(e.target.value.replace(/\b\w/g, c => c.toUpperCase()))}

@@ -31,14 +31,14 @@ export default function ForgotPasswordPage() {
   if (sent) {
     return (
       <AuthShell title="Check your email" subtitle="If that address has an account, a reset link is on its way. It expires in 15 minutes." footer={<AuthLink href="/login">Back to log in</AuthLink>}>
-        <p className="font-game text-[15px] text-white/70">Can&apos;t find it? Check your spam folder.</p>
+        <p className="text-center text-[length:calc(var(--fs-s)+1px)] text-white/80">Can&apos;t find it? Check your spam folder.</p>
       </AuthShell>
     )
   }
 
   return (
     <AuthShell title="Forgot your password?" subtitle="Enter your email and we'll send you a link to choose a new one." footer={<AuthLink href="/login">Back to log in</AuthLink>}>
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} className="space-y-[var(--gap)]">
         <AuthField
           label="Email" type="email" value={email} onChange={e => setEmail(e.target.value)}
           autoComplete="email" autoCapitalize="off" spellCheck={false} placeholder="you@example.com"

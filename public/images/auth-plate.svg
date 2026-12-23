@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe9a6"/><stop offset=".22" stop-color="#d9a441"/><stop offset=".5" stop-color="#c48a2f"/><stop offset=".78" stop-color="#e3b454"/><stop offset="1" stop-color="#8d5c1e"/></linearGradient>
+<linearGradient id="k" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7a4e19"/><stop offset="1" stop-color="#f3cf78"/></linearGradient>
+<linearGradient id="i" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#24103f"/><stop offset="1" stop-color="#130a26"/></linearGradient>
+</defs>
+<path fill="#2c1808" d="M30 0H210A30 30 0 0 0 240 30V210A30 30 0 0 0 210 240H30A30 30 0 0 0 0 210V30A30 30 0 0 0 30 0Z"/>
+<path fill="url(#g)" d="M32 2H208A32 32 0 0 0 238 32V208A32 32 0 0 0 208 238H32A32 32 0 0 0 2 208V32A32 32 0 0 0 32 2Z"/>
+<path fill="url(#k)" d="M37 9H203A37 37 0 0 0 231 37V203A37 37 0 0 0 203 231H37A37 37 0 0 0 9 203V37A37 37 0 0 0 37 9Z"/>
+<path fill="#2c1808" d="M38 10.5H202A38 38 0 0 0 229.5 38V202A38 38 0 0 0 202 229.5H38A38 38 0 0 0 10.5 202V38A38 38 0 0 0 38 10.5Z"/>
+<path fill="url(#i)" d="M39 12H201A39 39 0 0 0 228 39V201A39 39 0 0 0 201 228H39A39 39 0 0 0 12 201V39A39 39 0 0 0 39 12Z"/>
+<path fill="none" stroke="#d9a441" stroke-opacity=".5" d="M45.5 18.5H194.5A45 45 0 0 0 221.5 45.5V194.5A45 45 0 0 0 194.5 221.5H45.5A45 45 0 0 0 18.5 194.5V45.5A45 45 0 0 0 45.5 18.5Z"/>
+</svg>

@@ -64,13 +64,14 @@ export default function LoginPage() {
 
   return (
     <AuthShell
+      crest
       title="Welcome back"
       subtitle="Log in to take your seat."
       footer={<>New here? <AuthLink href="/signup">Create an account</AuthLink></>}
     >
       <GoogleButton busy={googleLoading} onClick={handleGoogleLogin} />
       <AuthDivider />
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} className="space-y-[var(--gap)]">
         <AuthField
           label="Email" type="email" value={email} onChange={e => setEmail(e.target.value)}
           autoComplete="email" autoCapitalize="off" spellCheck={false} placeholder="you@example.com"

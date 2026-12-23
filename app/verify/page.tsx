@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { signIn } from 'next-auth/react'
-import { AuthButton, AuthError, AuthField, AuthLink, AuthShell } from '@/components/AuthShell'
+import { AuthButton, AuthError, AuthField, AuthLink, AuthPlainButton, AuthShell } from '@/components/AuthShell'
 
 function VerifyPageContent() {
   const searchParams = useSearchParams()
@@ -131,15 +131,10 @@ function VerifyPageContent() {
 
   const resend = email && (
     <>
-      <button
-          type="button"
-          onClick={handleResend}
-          disabled={resending || resendCooldown > 0}
-          className="h-12 w-full rounded-xl border border-white/20 bg-white/[0.07] font-game font-semibold text-[16px] text-white transition hover:border-white/40 hover:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {resending ? 'Sending…' : resendCooldown > 0 ? `Send again in ${resendCooldown}s` : 'Send it again'}
-      </button>
-      {resendSuccess && <p role="status" className="font-game text-[14px] text-emerald-300">Sent. Check your inbox.</p>}
+      <AuthPlainButton onClick={handleResend} disabled={resending || resendCooldown > 0}>
+        {resending ? 'Sending…' : resendCooldown > 0 ? `Send again in ${resendCooldown}s` : 'Send it again'}
+      </AuthPlainButton>
+      {resendSuccess && <p role="status" className="text-center text-[length:var(--fs-s)] text-emerald-300">Sent. Check your inbox.</p>}
       <AuthError>{resendError}</AuthError>
     </>
   )
@@ -147,7 +142,7 @@ function VerifyPageContent() {
   if (status === 'password' && token) {
     return (
       <AuthShell art="signup" title="Confirm it is you" subtitle="This link was opened in a new browser. Enter the password you signed up with." footer={<>Forgot it, or never signed up? <AuthLink href="/forgot-password">Set a new password</AuthLink></>}>
-        <form onSubmit={e => { e.preventDefault(); void verifyToken(token, password) }} className="space-y-5">
+        <form onSubmit={e => { e.preventDefault(); void verifyToken(token, password) }} className="space-y-[var(--gap)]">
           <AuthField
             label="Password" type="password" value={password} onChange={e => setPassword(e.target.value)}
             autoComplete="current-password" placeholder="Your password"
@@ -174,7 +169,7 @@ function VerifyPageContent() {
     const done = status === 'success' || status === 'logging-in'
     return (
       <AuthShell art="signup" title={done ? 'Email verified' : 'Checking your link'}>
-        <p role="status" className="flex items-center gap-3 font-game text-[15px] text-white/75">
+        <p role="status" className="flex items-center justify-center gap-3 text-[length:calc(var(--fs-s)+1px)] text-white/85">
           <span aria-hidden className="w-5 h-5 rounded-full border-2 border-[#FFD700] border-r-transparent animate-spin" />
           {done ? message : 'This takes a second.'}
         </p>
@@ -187,12 +182,12 @@ function VerifyPageContent() {
       art="signup"
       title="Check your email"
       subtitle={email
-        ? <>We sent a link to <strong className="font-semibold text-white break-all">{email}</strong>. Open it and this page will move on by itself.</>
+        ? <>We sent a link to <strong className="font-semibold text-white [overflow-wrap:anywhere]">{email}</strong>. Open it and this page will move on by itself.</>
         : 'Open the link we sent you to finish signing up.'}
       footer={<>Wrong address? <AuthLink href="/signup">Sign up again</AuthLink></>}
     >
       <div className="space-y-4">
-        <p className="font-game text-[15px] text-white/70">Nothing there? Look in your spam folder first.</p>
+        <p className="text-center text-[length:calc(var(--fs-s)+1px)] text-white/80">Nothing there? Look in your spam folder first.</p>
         {resend}
       </div>
     </AuthShell>
@@ -201,7 +196,7 @@ function VerifyPageContent() {
 
 export default function VerifyPage() {
   return (
-    <Suspense fallback={<main className="min-h-dvh bg-[#0c0717]" />}>
+    <Suspense fallback={<main className="min-h-dvh bg-[#150a28]" />}>
       <VerifyPageContent />
     </Suspense>
   )
