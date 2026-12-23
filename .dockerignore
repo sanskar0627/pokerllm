@@ -6,3 +6,5 @@ node_modules
 *.md
 .github
 _image-originals
+e2e
+**/__tests__

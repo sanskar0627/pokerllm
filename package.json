@@ -8,7 +8,12 @@
     "start": "NODE_ENV=production bun server.ts",
     "lint": "eslint .",
     "test": "bun test lib",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
+    "e2e": "bun e2e/run.ts",
+    "e2e:soak": "E2E_SOAK=${E2E_SOAK:-200} bun e2e/run.ts s",
+    "play": "bun e2e/play.ts",
+    "arena": "bun scripts/arena.ts",
+    "check": "bun run typecheck && bun run lint && bun run test && bun run e2e",
     "postinstall": "prisma generate"
   },
   "dependencies": {
@@ -34,6 +39,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
     "@types/bcryptjs": "^3.0.0",
+    "@types/bun": "^1.5.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
@@ -50,5 +56,8 @@
   "trustedDependencies": [
     "sharp",
     "unrs-resolver"
-  ]
+  ],
+  "overrides": {
+    "ws": "^8.23.0"
+  }
 }
