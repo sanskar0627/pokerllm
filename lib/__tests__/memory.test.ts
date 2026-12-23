@@ -8,7 +8,7 @@ test('repeated reads strengthen one note instead of piling up', () => {
   let notes: MemoryNote[] = []
   notes = addNote(notes, 'Folds to river overbets', 1, 8)
   notes = addNote(notes, 'Folded to a river overbet', 4, 8)
-  notes = addNote(notes, 'folds to river overbets.', 4, 8) // same hand: not new evidence
+  notes = addNote(notes, 'folds to river overbets.', 4, 8)
   assert.equal(notes.length, 1)
   assert.equal(notes[0].seen, 2)
 })

@@ -1,11 +1,4 @@
-/**
- * Working memory of the AI players for games in progress.
- *
- * Kept in process for synchronous access and mirrored to Redis so a restart
- * does not wipe it. When a game ends, lib/permanentMemory.ts distils it into
- * long-term notes.
- */
-import type { AIGameMemory, AIReflection, AIThought, GameState, MemoryNote } from '@/types/poker'
+import { AI_MODELS, type AIGameMemory, type AIReflection, type AIThought, type GameState, type MemoryNote } from '@/types/poker'
 import { getRedis, isRedisReady, waitForRedis } from '@/lib/redis'
 
 const MEMORY_PREFIX = 'pokerllm:memory:'
@@ -19,19 +12,14 @@ const MAX_TABLE_NOTES    = 12
 const MAX_SELF_NOTES     = 8
 const MAX_CHAT           = 30
 
-// ─── Notes ───────────────────────────────────────────────────────────────────
-
 const STOP = new Set(['the', 'and', 'with', 'when', 'they', 'them', 'their', 'this', 'that', 'very', 'has', 'have', 'was', 'are', 'for', 'his', 'her', 'its', 'you', 'your', 'can', 'will', 'often', 'more', 'from', 'after', 'player', 'opponent', 'seem', 'tend', 'likely', 'too', 'does', 'did', 'facing', 'against', 'usually', 'always'])
 const NEGATORS = new Set(['not', 'never', 'rarely', 'dont', 'doesnt', 'wont', 'isnt', 'cant', 'stopped', 'without', 'seldom'])
 
-/** Crude stem: enough to match folds/folded/folding, raise/raised, bluff/bluffing. */
 const stem = (w: string) => {
   const s = w.replace(/(ing|ed|es|s)$/, '')
   return (s.length >= 3 ? s : w).replace(/e$/, '').replace(/(.)\1$/, '$1')
 }
 
-// Words that change what a poker read means. Two notes match only if these are
-// identical and in the same order: "calls flop, folds turn" is not its mirror.
 const KEY_WORDS = new Map(
   ([
     ['fold'], ['call'], ['raise', 'reraise'], ['bet', 'cbet', 'barrel', 'lead'], ['check'], ['bluff'], ['limp'],
@@ -40,10 +28,9 @@ const KEY_WORDS = new Map(
     ['small', 'tiny', 'little', 'minimum', 'min'], ['big', 'large', 'huge', 'heavy'], ['half'], ['pot'],
     ['weak', 'marginal', 'junk'], ['strong', 'premium', 'monster', 'nut'], ['air', 'nothing'], ['top'], ['middle'], ['bottom'], ['draw'],
     ['early'], ['late', 'button'], ['blind'], ['short'], ['deep'], ['headsup'], ['multiway'],
-    ['claude'], ['chatgpt'], ['gemini'], ['grok'], ['groq'], ['deepseek'],
+    ...AI_MODELS.filter(m => m !== 'custom').map(m => [m]),
   ] as string[][]).flatMap(words => words.map(w => [stem(w), words[0]] as const)),
 )
-// Opposite ends of one axis, so a flip can be recognised as a correction
 const AXES = new Map([
   ['tight', ['range', 'tight']], ['nit', ['range', 'tight']], ['nity', ['range', 'tight']],
   ['loos', ['range', 'loose']], ['wid', ['range', 'loose']],
@@ -68,11 +55,6 @@ function analyse(text: string) {
   return { words, keys: keys.join(), axes: axes.join(), ends: ends.join(), negated, size: words.size + keys.length + axes.length, shared: keys.length + axes.length }
 }
 
-/**
- * 'same' observation, one that 'contradicts' the other, or unrelated ('new').
- * Strict on purpose: a missed duplicate wastes a line, a false merge plants a
- * wrong read with extra confidence behind it.
- */
 export function compareNotes(a: string, b: string): 'same' | 'contradicts' | 'new' {
   const x = analyse(a), y = analyse(b)
   if (x.keys !== y.keys || x.axes !== y.axes) return 'new'
@@ -85,7 +67,6 @@ export function compareNotes(a: string, b: string): 'same' | 'contradicts' | 'ne
   return alike === 1 && (x.negated === y.negated || x.ends === y.ends) ? 'contradicts' : 'new'
 }
 
-/** Confirmed notes outrank one-offs, and everything fades as hands go by. */
 export function noteScore(n: MemoryNote, now: number): number {
   return Math.log2(1 + n.seen) - Math.max(0, now - n.hand) / 25
 }
@@ -94,11 +75,9 @@ export function rankNotes(notes: MemoryNote[], now: number, limit: number): Memo
   return [...notes].sort((a, b) => noteScore(b, now) - noteScore(a, now)).slice(0, limit)
 }
 
-/** Our own "(x3)" and "(seen x3)" markers, in case a model copies them back. */
 const cleanNote = (text: string) =>
   text.replace(/\s*\((?:seen )?x\d+\)/gi, '').replace(/\s+/g, ' ').trim().replace(/^@\w+\s+/, '').slice(0, 160)
 
-/** Add an observation: repeats strengthen the old note, contradictions weaken it. */
 export function addNote(notes: MemoryNote[], text: string, hand: number, cap: number): MemoryNote[] {
   const clean = cleanNote(text)
   if (clean.length < 4) return notes
@@ -107,16 +86,13 @@ export function addNote(notes: MemoryNote[], text: string, hand: number, cap: nu
   for (const n of notes) {
     const rel = compareNotes(n.text, clean)
     if (rel === 'new') out.push(n)
-    // The same hand repeating itself (action note, then reflection) is one sighting
     else if (rel === 'same') { seen = Math.max(seen, n.seen + (hand > n.hand ? 1 : 0)); latest = Math.max(latest, n.hand) }
-    // One exception does not erase a long record, it halves it
     else if (Math.floor(n.seen / 2) > 1) out.push({ ...n, seen: Math.floor(n.seen / 2) })
   }
   out.push({ text: clean, hand: latest, seen })
   return out.length > cap ? rankNotes(out, hand, cap) : out
 }
 
-/** True when a note mostly repeats something a player typed: hearsay, not a read. */
 export function echoesChat(note: string, lines: string[]): boolean {
   const words = new Set(note.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2))
   if (words.size < 3) return false
@@ -126,19 +102,15 @@ export function echoesChat(note: string, lines: string[]): boolean {
   })
 }
 
-// ─── Store ───────────────────────────────────────────────────────────────────
-
 const gameMemories = new Map<string, Map<string, AIGameMemory>>()
 const gameChatLogs = new Map<string, ChatEntry[]>()
 
-// Finished games: a slow model answering late must not recreate their memory
 const closed = new Set<string>()
 
 const empty = (): AIGameMemory => ({
   thoughts: [], reflections: [], opponentNotes: {}, strategyNotes: [], selfNotes: [],
 })
 
-/** Unique per deal. roundNumber is not: preflop folds replay the same round. */
 export const handNumber = (state: GameState) => state.handHistory.length + 1
 
 export const getMemory = (gameId: string, playerId: string): AIGameMemory =>
@@ -159,7 +131,6 @@ export function storeThought(gameId: string, playerId: string, thought: AIThough
   update(gameId, playerId, m => ({ ...m, thoughts: [...m.thoughts, thought].slice(-MAX_THOUGHTS) }))
 }
 
-/** `about` is an opponent id, 'self' or 'table'. */
 export function remember(gameId: string, playerId: string, about: string, text: string, hand: number): void {
   update(gameId, playerId, m => {
     if (about === 'self') return { ...m, selfNotes: addNote(m.selfNotes, text, hand, MAX_SELF_NOTES) }
@@ -185,8 +156,6 @@ export function clearGameMemory(gameId: string): void {
   if (r && isRedisReady()) r.del(MEMORY_PREFIX + gameId, CHAT_PREFIX + gameId).catch(() => {})
 }
 
-// ─── Table talk ──────────────────────────────────────────────────────────────
-
 export interface ChatEntry {
   playerName: string
   message:    string
@@ -201,17 +170,12 @@ export function addChatMessage(gameId: string, playerName: string, message: stri
 
 export const getChat = (gameId: string): ChatEntry[] => gameChatLogs.get(gameId) ?? []
 
-/** Recent lines said by this player, newest last. */
 export function recentLinesBy(gameId: string, playerName: string, count: number): string[] {
   return getChat(gameId).filter(e => e.playerName === playerName).slice(-count).map(e => e.message)
 }
 
 const chatWords = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, '').split(/\s+/).filter(Boolean)
 
-/**
- * True when a line is too close to something this player said recently. The
- * window is small on purpose: a running gag that returns later is comedy.
- */
 export function isRepetitiveChat(gameId: string, playerName: string, message: string): boolean {
   const mine = chatWords(message)
   const long = new Set(mine.filter(w => w.length > 2))
@@ -225,8 +189,6 @@ export function isRepetitiveChat(gameId: string, playerName: string, message: st
   })
 }
 
-// ─── Redis mirror ────────────────────────────────────────────────────────────
-
 function mirror(key: string, value: () => unknown): void {
   const r = getRedis()
   if (!r || !isRedisReady()) return
@@ -235,7 +197,6 @@ function mirror(key: string, value: () => unknown): void {
   })
 }
 
-/** Accepts the older format too, where notes were plain strings. */
 function revive(raw: Partial<AIGameMemory>): AIGameMemory {
   const notes = (v: unknown): MemoryNote[] => (Array.isArray(v) ? v : []).map(n =>
     typeof n === 'string' ? { text: n, hand: 1, seen: 1 } : n as MemoryNote)

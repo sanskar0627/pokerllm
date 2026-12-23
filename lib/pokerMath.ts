@@ -1,9 +1,3 @@
-/**
- * Poker maths for the AI players: hand classification, outs and equity.
- *
- * Everything here works only from what a player can legally see (own cards,
- * board, public actions), so nothing can leak hidden cards into a prompt.
- */
 import type { Card } from '@/types/poker'
 
 const RANK: Record<string, number> = {
@@ -11,12 +5,7 @@ const RANK: Record<string, number> = {
 }
 const SUIT: Record<string, number> = { hearts: 0, diamonds: 1, clubs: 2, spades: 3 }
 
-// A card is encoded as rank * 4 + suit
-const enc = (c: Card) => RANK[c.rank] * 4 + SUIT[c.suit]
-
-// ─── Fast evaluator (5–7 cards) ──────────────────────────────────────────────
-// Returns one number: higher wins, equal ties. The category sits in the top
-// digit: 8 straight flush … 0 high card.
+export const encodeCard = (c: Card) => RANK[c.rank] * 4 + SUIT[c.suit]
 
 const BASE = 15
 const CAT  = BASE ** 5
@@ -26,12 +15,11 @@ const suitCount = new Int8Array(4)
 const suitMask  = new Int32Array(4)
 
 function straightHigh(mask: number): number {
-  const m = mask & (1 << 14) ? mask | 2 : mask   // the ace also plays low
+  const m = mask & (1 << 14) ? mask | 2 : mask
   for (let h = 14; h >= 5; h--) if (((m >> (h - 4)) & 31) === 31) return h
   return 0
 }
 
-/** Pack the top `n` ranks of a bitmask, highest first, padded to 5 digits. */
 function kickers(mask: number, n: number, lead: number, used: number): number {
   let v = lead
   let left = n
@@ -39,7 +27,6 @@ function kickers(mask: number, n: number, lead: number, used: number): number {
     if (mask & (1 << r)) { v = v * BASE + r; left-- }
   }
   for (let i = used + n; i < 5; i++) v *= BASE
-  // Fewer cards than kickers wanted (5-card minimum makes this rare)
   while (left-- > 0) v *= BASE
   return v
 }
@@ -79,7 +66,7 @@ export function scoreCards(cards: ArrayLike<number>, len = cards.length): number
   return kickers(mask, 5, 0, 0)
 }
 
-export const scoreHand = (cards: Card[]) => scoreCards(cards.map(enc))
+export const scoreHand = (cards: Card[]) => scoreCards(cards.map(encodeCard))
 const category = (score: number) => Math.floor(score / CAT)
 
 const CATEGORY_NAME = [
@@ -90,9 +77,6 @@ const CATEGORY_NAME = [
 const RANK_NAME: Record<number, string> = { 10: 'T', 11: 'J', 12: 'Q', 13: 'K', 14: 'A' }
 const rn = (r: number) => RANK_NAME[r] ?? String(r)
 
-// ─── Preflop strength ────────────────────────────────────────────────────────
-
-/** Chen score: a standard quick ranking of starting hands. */
 function chen(hi: number, lo: number, suited: boolean): number {
   const pts = (r: number) => (r === 14 ? 10 : r === 13 ? 8 : r === 12 ? 7 : r === 11 ? 6 : r / 2)
   if (hi === lo) return Math.max(5, pts(hi) * 2)
@@ -102,13 +86,11 @@ function chen(hi: number, lo: number, suited: boolean): number {
   return s
 }
 
-// percentile[key] = share of all 1326 starting hands that are at least as good
 const percentile = new Float64Array(15 * 15 * 2)
 const pKey = (hi: number, lo: number, suited: boolean) => (hi * 15 + lo) * 2 + (suited ? 1 : 0)
 {
   const all: { key: number; score: number; combos: number }[] = []
   for (let hi = 2; hi <= 14; hi++) for (let lo = 2; lo <= hi; lo++) {
-    // Tiny rank term breaks Chen ties in favour of higher cards
     const tie = (hi * 15 + lo) / 1000
     if (hi === lo) all.push({ key: pKey(hi, lo, false), score: chen(hi, lo, false) + tie, combos: 6 })
     else {
@@ -121,38 +103,28 @@ const pKey = (hi: number, lo: number, suited: boolean) => (hi * 15 + lo) * 2 + (
   for (const h of all) { seen += h.combos; percentile[h.key] = seen / 1326 }
 }
 
-function codePercentile(a: number, b: number): number {
+export function codePercentile(a: number, b: number): number {
   const ra = a >> 2, rb = b >> 2
   return percentile[pKey(Math.max(ra, rb), Math.min(ra, rb), ra !== rb && (a & 3) === (b & 3))]
 }
 
-/** 0.01 = top 1% of starting hands, 1 = the worst. */
-export const preflopPercentile = (hole: Card[]) => codePercentile(enc(hole[0]), enc(hole[1]))
-
-// ─── Equity ──────────────────────────────────────────────────────────────────
+export const preflopPercentile = (hole: Card[]) => codePercentile(encodeCard(hole[0]), encodeCard(hole[1]))
 
 const fullDeck: number[] = []
 for (let r = 2; r <= 14; r++) for (let s = 0; s < 4; s++) fullDeck.push(r * 4 + s)
 
-/** Part of the pot, contested by some of the opponents (indexes into `ranges`). */
 export interface PotLayer {
   amount: number
   rivals: number[]
 }
 
-/**
- * Share of the pot these cards win on average, by simulation.
- * `ranges` has one entry per live opponent: the fraction of starting hands
- * they are assumed to hold (1 = any two cards). With `layers`, side pots are
- * won separately and the result is the share of all layers together.
- */
 export function equity(
   hole: Card[], board: Card[], ranges: number[], samples = 1200,
   layers: PotLayer[] = [{ amount: 1, rivals: ranges.map((_, i) => i) }],
 ): number {
   const total = layers.reduce((n, l) => n + l.amount, 0)
   if (ranges.length === 0 || total <= 0) return 1
-  const known = [...hole, ...board].map(enc)
+  const known = [...hole, ...board].map(encodeCard)
   const deck = fullDeck.filter(c => !known.includes(c))
   const need = 5 - board.length
   const mine = new Int32Array(7), theirs = new Int32Array(7)
@@ -169,12 +141,11 @@ export function equity(
       deck[j] = deck[--top]; deck[top] = c
       return c
     }
-    // Opponents first: their ranges must not be skewed by the runout
     const opp: number[] = []
     for (const range of ranges) {
       let a = draw(), b = draw()
       for (let t = 0; t < 40 && codePercentile(a, b) > range; t++) {
-        top += 2             // put both back and redraw
+        top += 2
         a = draw(); b = draw()
       }
       opp.push(a, b)
@@ -198,29 +169,25 @@ export function equity(
   return won / samples / total
 }
 
-// ─── Made hands ──────────────────────────────────────────────────────────────
-
 export type Tier = 'air' | 'weak' | 'medium' | 'strong' | 'monster'
 
 export interface MadeHand {
   label:     string
   tier:      Tier
-  beats:     number   // share of all possible opponent holdings this beats right now
-  outs:      number   // cards that improve to a straight or better on the next street
+  beats:     number
+  outs:      number
   hitNext:   number
   hitRiver:  number
 }
 
-/** What the player actually holds once the board is out (3–5 community cards). */
 export function classifyMade(hole: Card[], board: Card[]): MadeHand {
-  const h = hole.map(enc), b = board.map(enc)
+  const h = hole.map(encodeCard), b = board.map(encodeCard)
   const seven = [...h, ...b]
   const score = scoreCards(seven)
   const cat = category(score)
   const hr = h.map(c => c >> 2).sort((x, y) => y - x)
   const br = [...new Set(b.map(c => c >> 2))].sort((x, y) => y - x)
 
-  // How it does against every other two-card holding on this exact board
   const rest = fullDeck.filter(c => !seven.includes(c))
   const theirs = new Int32Array(2 + b.length)
   b.forEach((c, i) => { theirs[2 + i] = c })
@@ -251,7 +218,6 @@ export function classifyMade(hole: Card[], board: Card[]): MadeHand {
       label = `${pos === 0 ? 'Top' : pos === br.length - 1 ? 'Bottom' : 'Middle'} pair (${rn(paired)}s, ${rn(kick)} kicker)`
     }
   } else if (cat === 2) {
-    // Lead digits of the score are the two pair ranks
     const pairs = [Math.floor(score / BASE ** 4) % BASE, Math.floor(score / BASE ** 3) % BASE]
     const onBoard = pairs.filter(r => b.filter(c => c >> 2 === r).length === 2).length
     label = onBoard === 2 ? `Both pairs are on the board, your best card is ${rn(hr[0])}`
@@ -267,8 +233,6 @@ export function classifyMade(hole: Card[], board: Card[]): MadeHand {
     : beats >= 0.65 ? 'medium'
     : 'weak'
 
-  // Outs: cards that take us to a straight or better using our own cards
-  // (a straight, flush or quads lying on the board helps everyone equally)
   const improves = (extra: number[]) => {
     const next = scoreCards([...seven, ...extra])
     if (category(next) < 4) return false

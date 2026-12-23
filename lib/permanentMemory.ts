@@ -1,29 +1,19 @@
-/**
- * Long-term AI memory, in Postgres via Prisma.
- *
- * Rules:
- *   - Everything is scoped by (userId, aiModel): no model sees another model's
- *     memory, and nothing one user's game produced reaches another user's prompt
- *   - It only ever goes into AI prompts, never to a human mid-game
- *   - Notes carry their subject, so a read on Grok is not mistaken for a read
- *     on the human, and notes about players who are not seated stay out
- */
 import { prisma } from '@/lib/db'
 import { compareNotes, rankNotes } from '@/lib/aiMemory'
+import type { Habits, PastHabits } from '@/lib/strategy'
 import type { AIGameMemory, AIModel, GameState, MemoryNote, Player, PlayerStats } from '@/types/poker'
 
-const MAX_PER_SUBJECT = 10   // notes per player (or 'table' / 'self'), per AI model and user
-const KEEP_NEWEST    = 3     // fresh notes get a chance before evidence decides
+const MAX_PER_SUBJECT = 10
+const KEEP_NEWEST    = 3
 const MAX_NOTES      = 120
 const MAX_PATTERNS   = 15
-const MAX_SAMPLE     = 300   // old hands stop outweighing recent ones beyond this
-const MIN_HANDS      = 2     // shorter games teach nothing
+const MAX_SAMPLE     = 300
+const MIN_HANDS      = 2
 
-/** Who a note is about: an AI seat, the human, the AI itself, or play in general. */
 export type Subject = AIModel | 'human' | 'self' | 'table'
 
 export interface LongTermNote {
-  subject: Subject | null   // null: older note saved without a subject
+  subject: Subject | null
   text:    string
   seen:    number
 }
@@ -35,8 +25,6 @@ export interface LongTermMemory {
 
 export const subjectOf = (p: Pick<Player, 'isAI' | 'model'>): Subject => (p.isAI && p.model ? p.model : 'human')
 
-// ─── Note format: "@grok Overbets the river as a bluff (x3)" ─────────────────
-
 export function formatNote(n: LongTermNote): string {
   return `${n.subject ? `@${n.subject} ` : ''}${n.text.slice(0, 160)}${n.seen > 1 ? ` (x${n.seen})` : ''}`
 }
@@ -46,9 +34,6 @@ export function parseNote(raw: string): LongTermNote {
   return { subject: (m?.[1] as Subject) ?? null, text: m?.[2] ?? raw, seen: Number(m?.[3] ?? 1) }
 }
 
-// ─── Recall ──────────────────────────────────────────────────────────────────
-
-/** Everything this model remembers that is relevant to who is seated now. */
 export async function recall(model: AIModel, userId: string, seated: Subject[]): Promise<LongTermMemory> {
   const [profile, rows] = await Promise.all([
     seated.includes('human')
@@ -74,11 +59,10 @@ export async function recall(model: AIModel, userId: string, seated: Subject[]):
   }
 }
 
-// ─── Lifetime stats, stored as readable traits: "Plays 45% of hands (n=60)" ──
-
 const TRAITS: { label: string; tail: string; from: (s: PlayerStats) => [hits: number, n: number] }[] = [
   { label: 'Plays',           tail: ' of hands',               from: s => [s.vpipHands, s.handsPlayed] },
   { label: 'Raises preflop',  tail: ' of hands',               from: s => [Math.min(s.preflopRaiseHands ?? s.preflopRaises, s.handsPlayed), s.handsPlayed] },
+  { label: 'Goes all-in preflop', tail: ' of hands',           from: s => [s.shoveHands ?? 0, s.handsPlayed] },
   { label: 'Raises over calling', tail: '',                    from: s => [s.raises, s.raises + s.calls] },
   { label: 'Folds to a raise',tail: ' of the time',            from: s => [s.foldToRaise, s.facedRaise] },
   { label: 'Bluffing in',     tail: ' of shown post-flop raises', from: s => [s.bluffsDetected, s.bluffAttempts] },
@@ -87,9 +71,23 @@ const TRAITS: { label: string; tail: string; from: (s: PlayerStats) => [hits: nu
 function parseTrait(t: string, label: string): { pct: number; n: number } | null {
   const m = t.match(/^(.+?) (\d+)%.*?\(n=(\d+)\)$/)
   if (m && m[1] === label) return { pct: Number(m[2]), n: Number(m[3]) }
-  // Older rows: "VPIP 45% over 23 hands"
   const old = label === 'Plays' ? t.match(/^VPIP (\d+)% over (\d+)/) : null
   return old ? { pct: Number(old[1]), n: Number(old[2]) } : null
+}
+
+export function pastHabits(memory: LongTermMemory, subject: Subject): PastHabits {
+  if (subject !== 'human' || !memory.human) return {}
+  const { traits } = memory.human
+  const names: Record<string, keyof Habits> = {
+    'Plays': 'vpip', 'Raises preflop': 'pfr', 'Goes all-in preflop': 'shove',
+    'Raises over calling': 'aggression', 'Folds to a raise': 'fold', 'Bluffing in': 'bluff',
+  }
+  const out: PastHabits = {}
+  for (const [label, key] of Object.entries(names)) {
+    const t = traits.map(x => parseTrait(x, label)).find(Boolean)
+    if (t) out[key] = { rate: t.pct / 100, n: t.n }
+  }
+  return out
 }
 
 export function mergeTraits(old: string[], s: PlayerStats): string[] {
@@ -115,9 +113,6 @@ export function styleFromTraits(traits: string[]): string {
   return aggressive ? 'Aggressive' : 'Balanced'
 }
 
-// ─── Consolidation: one finished game → a few durable notes ──────────────────
-
-/** Merge fresh observations into the saved ones. Pure, so it can be tested. */
 export function mergeNotes(saved: LongTermNote[], fresh: LongTermNote[]): LongTermNote[] {
   let out = [...saved]
   for (const f of fresh) {
@@ -126,7 +121,6 @@ export function mergeNotes(saved: LongTermNote[], fresh: LongTermNote[]): LongTe
       const rel = n.subject === f.subject ? compareNotes(n.text, f.text) : 'new'
       if (rel === 'new') return [n]
       if (rel === 'same') { seen += n.seen; return [] }
-      // A contrary sighting weakens an established read before it replaces it
       const left = Math.floor(n.seen / 2)
       return left > f.seen ? [{ ...n, seen: left }] : []
     })
@@ -135,11 +129,10 @@ export function mergeNotes(saved: LongTermNote[], fresh: LongTermNote[]): LongTe
   return capNotes(out)
 }
 
-/** Per subject, so ten games without Grok do not push out what we know of Grok. */
 function capNotes(notes: LongTermNote[]): LongTermNote[] {
   const keep = new Set<LongTermNote>()
   for (const subject of new Set(notes.map(n => n.subject))) {
-    const own = notes.filter(n => n.subject === subject).reverse()   // newest first
+    const own = notes.filter(n => n.subject === subject).reverse()
     const fresh = own.slice(0, KEEP_NEWEST)
     const proven = own.slice(KEEP_NEWEST).sort((a, b) => b.seen - a.seen)
     for (const n of [...fresh, ...proven].slice(0, MAX_PER_SUBJECT)) keep.add(n)
@@ -159,7 +152,6 @@ function distil(mem: AIGameMemory, state: GameState): LongTermNote[] {
   return [...out, ...take(mem.strategyNotes, 'table', 3), ...take(mem.selfNotes, 'self', 2)]
 }
 
-/** Store what one AI learned from a game. Never throws. */
 export async function promoteGameLearnings(
   model: AIModel,
   mem: AIGameMemory,
@@ -202,7 +194,6 @@ export async function promoteGameLearnings(
       for (const n of rankNotes(mem.opponentNotes[human.id] ?? [], state.handHistory.length, 4).reverse()) {
         patterns = [...patterns.filter(p => compareNotes(p, n.text) === 'new'), n.text]
       }
-      // Busting is a loss even if the AIs were still playing when they left
       const lost = !human.isActive || (outcome === 'finished' && human.stack === 0)
       const won = outcome === 'finished' && !lost
       const data = { traits, patterns: patterns.slice(-MAX_PATTERNS), overallStyle: styleFromTraits(traits) }

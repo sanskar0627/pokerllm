@@ -22,7 +22,6 @@ test('equity matches known match-ups', () => {
   near(equity(cards('As Ah'), [], [1], 12_000), 0.852)
   near(equity(cards('7s 2h'), [], [1], 12_000), 0.346)
   near(equity(cards('As Ah'), [], [1, 1, 1, 1, 1], 12_000), 0.492)
-  // A tighter opponent range costs a marginal hand equity
   assert.ok(equity(cards('Ks 9h'), [], [0.1], 6000) < equity(cards('Ks 9h'), [], [1], 6000) - 0.1)
   assert.equal(equity(cards('As Ks'), cards('Qs Js Ts 2d 3c'), [1], 300), 1)
 })
@@ -47,7 +46,6 @@ test('made hands are described by what the player contributes', () => {
 test('outs are counted exactly', () => {
   assert.equal(classifyMade(cards('Ah 5h'), cards('Kh 8h 3c')).outs, 9)
   assert.equal(classifyMade(cards('9h 8d'), cards('7s 6c 2h')).outs, 8)
-  // A-K-Q-J is one-sided: four outs, not eight
   assert.equal(classifyMade(cards('Ah Kd'), cards('Qs Jc 3h')).outs, 4)
   assert.equal(classifyMade(cards('Ah 5h'), cards('Kh 8h 3c 2d 9s')).outs, 0)
 })
