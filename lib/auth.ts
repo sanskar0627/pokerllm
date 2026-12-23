@@ -7,6 +7,7 @@ import { compare } from 'bcryptjs'
 import { prisma } from '@/lib/db'
 import { rateLimit, clientIpFrom, UNKNOWN_CLIENT } from '@/lib/rateLimit'
 import { hashToken, normalizeEmail, passwordProof, readPasswordProof, safeEqual, VERIFY_WAIT_COOKIE } from '@/lib/apiSecurity'
+import { newPlayerJoined } from '@/lib/ownerAlerts'
 import { isSessionRevoked, sessionStart, SESSION_MAX_AGE_SEC } from '@/lib/sessions'
 
 class LoginError extends CredentialsSignin {
@@ -44,17 +45,20 @@ async function consumeVerificationToken(rawToken: string, cookies: string, passw
       data: { emailVerified: new Date() },
     })
     if (verified.count === 0) return null
+    void newPlayerJoined(user, 'Email')
   }
 
   return { id: user.id, name: user.name, email: user.email, image: user.image }
 }
 
-async function claimEmailFromGoogle(email: string): Promise<void> {
+async function claimEmailFromGoogle(email: string, name?: string | null): Promise<void> {
   const { count } = await prisma.user.updateMany({
     where: { email, emailVerified: null },
     data: { emailVerified: new Date(), passwordHash: null },
   })
-  if (count > 0) await prisma.verificationToken.deleteMany({ where: { identifier: email } })
+  if (count === 0) return
+  void newPlayerJoined({ email, name }, 'Google')
+  await prisma.verificationToken.deleteMany({ where: { identifier: email } })
 }
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
@@ -134,6 +138,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     }),
   ],
   events: {
+    createUser({ user }) {
+      void newPlayerJoined(user, 'Google')
+    },
     async linkAccount({ account, profile }) {
       const email = profile.email?.toLowerCase()
       if (account.provider === 'google' && email) await claimEmailFromGoogle(email)
@@ -144,7 +151,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (account?.provider !== 'google') return true
       const email = profile?.email?.toLowerCase()
       if (!email || profile?.email_verified !== true) return false
-      await claimEmailFromGoogle(email)
+      await claimEmailFromGoogle(email, profile.name)
       return true
     },
     authorized({ auth: session, request: { nextUrl } }) {

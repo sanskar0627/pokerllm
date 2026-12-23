@@ -1,3 +1,5 @@
+import { report } from '@/lib/monitoring'
+
 const SENDER_NAME  = 'PokerLLM'
 const SENDER_EMAIL = process.env.EMAIL_SENDER || 'noreply@pokerllm.com'
 
@@ -47,7 +49,22 @@ async function sendNotice(to: string, n: Notice): Promise<void> {
     await sendViaResend(to, n.subject, html)
   } catch (error) {
     console.error(`Failed to send "${n.subject}" email:`, error)
+    report('email', error)
   }
+}
+
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+
+export function sendOwnerAlert(owner: string, title: string, facts: [string, string][]) {
+  const who = facts[0][1].replace(/\s+/g, ' ').slice(0, 60)
+  return sendNotice(owner, {
+    subject: `${title}: ${who}`,
+    title: escapeHtml(title),
+    text: facts.map(([label, value]) => `${escapeHtml(label)}: <strong style="color:#ffffff;">${escapeHtml(value)}</strong>`).join('<br/>'),
+    button: 'Open PokerLLM', path: '/',
+    footer: 'You get this once per new player, because your address is set as OWNER_EMAIL on the server.',
+  })
 }
 
 export function sendAccountExistsEmail(email: string) {
@@ -215,6 +232,7 @@ export async function sendVerificationEmail(email: string, token: string) {
     return { success: true }
   } catch (error) {
     console.error('Failed to send verification email:', error)
+    report('email', error)
     return { success: false, error }
   }
 }

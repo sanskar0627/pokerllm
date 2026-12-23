@@ -1,3 +1,4 @@
+import '@/lib/sentryServer'
 import { createServer } from 'http'
 import { Server, type Socket } from 'socket.io'
 import next from 'next'
@@ -25,6 +26,8 @@ import { resolveProviderRuntime } from '@/lib/aiProviders/service'
 import { cleanupUnverifiedUsers } from '@/lib/cleanup'
 import { clientIpFrom, proxyIsTrusted, rateLimit } from '@/lib/rateLimit'
 import { onSessionsRevoked } from '@/lib/sessions'
+import { gameStarted } from '@/lib/ownerAlerts'
+import { report } from '@/lib/monitoring'
 import { prisma } from '@/lib/db'
 
 import { AI_MODELS, GAME_LIMIT_ERROR, NETWORK_LIMIT_ERROR } from '@/types/poker'
@@ -294,6 +297,7 @@ async function saveGameRecord(
     console.log(`[db] 💾 Saved GameRecord for ${state.id} — result: ${result}, rounds: ${state.roundNumber}`)
   } catch (err) {
     console.error(`[db] ❌ Failed to save GameRecord for ${state.id}:`, (err as Error).message)
+    report('save game record', err)
   }
 }
 
@@ -343,6 +347,7 @@ async function withGameLock<T>(gameId: string, fn: () => T | Promise<T>): Promis
     return await fn()
   } catch (err) {
     console.error(`[game] ❌ ERROR in ${gameId}:`, (err as Error).message)
+    report('game', err)
   } finally {
     release!()
     if (gameLocks.get(gameId) === newLock) {
@@ -456,6 +461,7 @@ async function runAITurns(gameId: string, io: Server): Promise<void> {
     }
   } catch (err) {
     console.error(`[game] ❌ AI turn ERROR for ${gameId}:`, (err as Error).message)
+    report('ai turn', err)
   } finally {
     aiLoops.delete(gameId)
   }
@@ -579,6 +585,7 @@ async function tableTalk(gameId: string, io: Server, trigger: BanterTrigger): Pr
     }
   } catch (err) {
     console.error(`[chat] table talk failed for ${gameId}:`, (err as Error).message)
+    report('table talk', err)
   } finally {
     talking.delete(gameId)
     lastTalkAt.set(gameId, Date.now())
@@ -789,6 +796,7 @@ function startUnverifiedUserCleanup() {
       }
     } catch (err) {
       console.error('[cleanup] failed:', (err as Error).message)
+      report('cleanup', err)
     }
   }
   setTimeout(run, 60_000)
@@ -918,6 +926,8 @@ app.prepare().then(async () => {
       console.log(`╚════════════════════════════════════════════╝`)
 
       logAIConnectionStatus(validated.selectedAIs)
+
+      if (userId) void gameStarted(userId, { watchOnly: validated.watchOnly, opponents: state.players.filter(p => p.isAI).map(p => p.name) })
 
       gamesPerIp.set(clientIp, (gamesPerIp.get(clientIp) ?? new Set()).add(gameId))
       gameToIp.set(gameId, clientIp)
