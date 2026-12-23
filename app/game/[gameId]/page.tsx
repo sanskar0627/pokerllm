@@ -7,6 +7,7 @@ import Link                         from 'next/link'
 import { useSocket }                from '@/hooks/useSocket'
 import { useAudio }                 from '@/hooks/useAudio'
 import { useStoredFlag }            from '@/hooks/useStoredFlag'
+import { lastSeenTs, unreadCount }  from '@/lib/chatLog'
 import { PokerTable }               from '@/components/game/PokerTable'
 import { ChatPanel }                from '@/components/game/ChatPanel'
 import { ThinkingPanel }            from '@/components/game/ThinkingPanel'
@@ -87,7 +88,7 @@ export default function GamePage({ params }: Props) {
 
   function handleLeave() {
     leaveGame(gameId)
-    setTimeout(() => { window.location.href = '/' }, 150)
+    setTimeout(() => { window.location.href = '/?play=1' }, 150)
   }
 
   const [leaveArmed, setLeaveArmed] = useState(false)
@@ -109,10 +110,11 @@ export default function GamePage({ params }: Props) {
   }, [panel])
 
   const [chatOpen, setChatOpen] = useState(false)
-  const lastChatTs = chatLog.at(-1)?.ts ?? 0
+  const [chatExpanded, toggleChatExpanded] = useStoredFlag('pokerllm:chat-expanded', false)
+  const lastChatTs = lastSeenTs(chatLog)
   const [seenChatTs, setSeenChatTs] = useState(0)
   if (chatOpen && seenChatTs !== lastChatTs) setSeenChatTs(lastChatTs)
-  const unread = chatLog.filter(e => e.ts > seenChatTs && !/^(human|spectator|local)_/.test(e.playerId)).length
+  const unread = unreadCount(chatLog, seenChatTs)
 
   const [lastError, setLastError] = useState<string | null>(null)
   if (error && error !== lastError) setLastError(error)
@@ -156,7 +158,11 @@ export default function GamePage({ params }: Props) {
   }
 
   return (
-    <main className="game-scene relative overflow-hidden" data-watch={watchOnly}>
+    <main
+      className="game-scene relative overflow-hidden [--chat-w:250px]"
+      data-watch={watchOnly}
+      style={{ '--beside': `calc(100vw - ${watchOnly ? 344 : 32}px)`, '--chat-room': 'calc(var(--chat-w) + 8px)' } as React.CSSProperties}
+    >
       <AssetPreloader />
       <img
         src="/images/table-room-bg.webp"
@@ -166,7 +172,7 @@ export default function GamePage({ params }: Props) {
       />
       <div className="absolute inset-0 bg-black/35" />
 
-      <div className={`relative ${winners || gameState.phase === 'ended' ? 'z-40' : 'z-10'} h-full flex flex-col px-2 sm:px-4 pt-1.5 sm:pt-2 animate-scene-in`}>
+      <div className={`relative ${(winners && winners[0]?.handName !== 'Last Standing') || gameState.phase === 'ended' ? 'z-40' : 'z-10'} h-full flex flex-col px-2 sm:px-4 pt-1.5 sm:pt-2 animate-scene-in`}>
         <header className="relative z-30 shrink-0 mb-1.5 sm:mb-2">
           <div className="relative overflow-hidden rounded-lg sm:rounded-xl border border-[#FFD700]/20 shadow-[0_4px_24px_rgba(0,0,0,0.5)]">
             <img src="/images/topbar-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
@@ -222,14 +228,17 @@ export default function GamePage({ params }: Props) {
             </div>
           )}
           {!watchOnly && (
-            <div className="hidden lg:block absolute right-0 top-full mt-2">
+            <div className={`hidden ${chatExpanded ? 'xl:block' : 'lg:block'} absolute right-0 top-full mt-2`}>
               <ActionLog log={gameState.log} players={gameState.players} className="w-[250px] max-h-[calc(var(--k)*142)]" />
             </div>
           )}
         </header>
 
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row lg:gap-3">
-          <div className={`relative min-w-0 flex flex-col ${watchOnly ? 'shrink-0 lg:shrink lg:flex-1' : 'flex-1 min-h-0'}`}>
+          <div
+            className={`relative min-w-0 flex flex-col lg:transition-[padding] lg:duration-300 lg:ease-out ${watchOnly ? 'shrink-0 lg:shrink lg:flex-1' : 'flex-1 min-h-0'}
+              ${chatExpanded ? 'lg:pl-[clamp(0px,calc(var(--chat-room)*2-var(--beside)+var(--k)*1000),var(--chat-room))]' : ''}`}
+          >
             <PokerTable
               gameState={gameState}
               playerId={playerId}
@@ -258,15 +267,23 @@ export default function GamePage({ params }: Props) {
         </div>
       </div>
 
-      <div aria-live="polite" className="fixed z-50 top-[58px] sm:top-[66px] inset-x-2 sm:right-auto sm:left-4 sm:w-[260px] flex flex-col gap-2 pointer-events-none">
-        {!connected && <Notice title="Connection lost" text={error && !error.startsWith('Connection error') ? error : 'Reconnecting. Your seat and chips are safe.'} />}
-        {error && connected && <Notice title="Not possible" text={error} />}
-        {aiStatusMessages.slice(-3).map((msg, i) => (
-          <Notice key={`${msg.ts}-${i}`} amber title={STATUS_TITLE[msg.type] ?? 'AI error'} text={msg.message} />
-        ))}
+      <div className={`absolute top-[58px] sm:top-[66px] bottom-[92px] sm:bottom-[104px] ${watchOnly ? 'lg:bottom-4' : ''} inset-x-2 sm:right-auto sm:left-4 flex flex-col gap-2 pointer-events-none`}>
+        <div aria-live="polite" className="relative z-50 shrink-0 mb-auto sm:w-[260px] lg:w-(--chat-w) flex flex-col gap-2">
+          {!connected && <Notice title="Connection lost" text={error && !error.startsWith('Connection error') ? error : 'Reconnecting. Your seat and chips are safe.'} />}
+          {error && connected && <Notice title="Not possible" text={error} />}
+          {aiStatusMessages.slice(-3).map((msg, i) => (
+            <Notice key={`${msg.ts}-${i}`} amber title={STATUS_TITLE[msg.type] ?? 'AI error'} text={msg.message} />
+          ))}
+        </div>
+        <ChatPanel
+          chatLog={chatLog}
+          open={chatOpen}
+          expanded={chatExpanded}
+          onOpenChange={setChatOpen}
+          onToggleExpand={toggleChatExpanded}
+          onSend={handleSendChat}
+        />
       </div>
-
-      <ChatPanel chatLog={chatLog} open={chatOpen} onOpenChange={setChatOpen} onSend={handleSendChat} />
     </main>
   )
 }
