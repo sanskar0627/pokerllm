@@ -5,7 +5,6 @@ import { isProviderId } from '@/lib/aiProviders/catalog'
 import { deleteConfig, ServiceError } from '@/lib/aiProviders/service'
 import { sameOrigin } from '@/lib/apiSecurity'
 
-/** DELETE /api/settings/providers/:provider — remove a config and its key. */
 export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ provider: string }> },

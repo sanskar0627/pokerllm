@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/db'
+import { hashToken } from '@/lib/apiSecurity'
 
 export async function GET() {
   const session = await auth()
@@ -8,18 +9,14 @@ export async function GET() {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  // Aggregate game stats at the DB level instead of loading all records into memory.
-  // Groups by userId, counts total games and wins, sums rounds — single query.
   const stats = await prisma.gameRecord.groupBy({
     by: ['userId'],
-    // Watched games don't count. Spelled out because SQL drops nulls from "not".
     where: { OR: [{ result: null }, { result: { not: 'watched' } }] },
     _count: { id: true },
     _sum: { rounds: true },
     having: { id: { _count: { gte: 1 } } },
   })
 
-  // Get win counts separately (groupBy can't filter + count conditionally)
   const winCounts = await prisma.gameRecord.groupBy({
     by: ['userId'],
     where: { result: 'win' },
@@ -27,7 +24,6 @@ export async function GET() {
   })
   const winMap = new Map(winCounts.map((w: { userId: string; _count: { id: number } }) => [w.userId, w._count.id]))
 
-  // Fetch user info only for the users who have games (max ~50)
   const userIds = stats.map((s: { userId: string }) => s.userId)
   const users = await prisma.user.findMany({
     where: { id: { in: userIds } },
@@ -35,7 +31,6 @@ export async function GET() {
   })
   const userMap = new Map(users.map((u: { id: string; name: string | null; image: string | null }) => [u.id, u]))
 
-  // Build leaderboard entries
   const leaderboard = stats
     .map((s: { userId: string; _count: { id: number }; _sum: { rounds: number | null } }) => {
       const user = userMap.get(s.userId)
@@ -44,7 +39,7 @@ export async function GET() {
       const winRate = total > 0 ? Math.round((wins / total) * 100) : 0
 
       return {
-        userId: s.userId,
+        userId: s.userId === session.user.id ? s.userId : hashToken(s.userId).slice(0, 12),
         name: user?.name ?? 'Anonymous',
         image: user?.image ?? null,
         totalGames: total,

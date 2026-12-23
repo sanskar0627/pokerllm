@@ -1,11 +1,3 @@
-/**
- * Tiny in-memory fixed-window rate limiter.
- *
- * Sufficient for a single long-running server process (we run `bun server.ts`,
- * so API routes and the socket share one process). If this ever runs on
- * multiple instances, swap the Map for Redis.
- */
-
 interface Window {
   count: number
   resetAt: number
@@ -13,7 +5,6 @@ interface Window {
 
 const buckets = new Map<string, Window>()
 
-// Opportunistic cleanup so the Map doesn't grow unbounded.
 let lastSweep = Date.now()
 function sweep(now: number) {
   if (now - lastSweep < 60_000) return
@@ -29,11 +20,6 @@ export interface RateLimitResult {
   retryAfterSec: number
 }
 
-/**
- * @param key      Unique bucket key (e.g. `signup:<ip>` or `login:<email>`).
- * @param limit    Max requests allowed per window.
- * @param windowMs Window length in milliseconds.
- */
 export function rateLimit(key: string, limit: number, windowMs: number): RateLimitResult {
   const now = Date.now()
   sweep(now)
@@ -52,12 +38,10 @@ export function rateLimit(key: string, limit: number, windowMs: number): RateLim
   return { allowed: true, remaining: limit - w.count, retryAfterSec: 0 }
 }
 
-/** Behind Railway's edge we always trust the proxy; elsewhere set TRUSTED_PROXY=1. */
 export function proxyIsTrusted(): boolean {
   return process.env.TRUSTED_PROXY === '1' || Boolean(process.env.RAILWAY_ENVIRONMENT)
 }
 
-/** An IPv6 user controls a whole /64, so count that as one client. */
 function rateLimitIdentity(ip: string): string {
   const addr = ip.trim().toLowerCase()
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(addr)
@@ -71,17 +55,10 @@ function rateLimitIdentity(ip: string): string {
   return `${groups.slice(0, 4).map(g => g.replace(/^0+(?=.)/, '')).join(':')}::/64`
 }
 
-/** Used when no trusted proxy tells us who the client is: everyone shares it. */
 export const UNKNOWN_CLIENT = 'direct'
 
 let warnedUntrusted = false
 
-/**
- * Client IP for rate limiting. Forwarded headers are spoofable, so they only
- * count behind a trusted proxy, and then only the LAST X-Forwarded-For hop:
- * that is the one our proxy wrote. Caddy drops what the client sent, but nginx
- * and others append to it, which leaves the first hop client-controlled.
- */
 export function clientIpFrom(req: Pick<Request, 'headers'>): string {
   if (!proxyIsTrusted()) {
     if (process.env.NODE_ENV === 'production' && !warnedUntrusted) {
@@ -92,7 +69,6 @@ export function clientIpFrom(req: Pick<Request, 'headers'>): string {
   }
   const realIp = req.headers.get('x-real-ip')?.trim()
   const lastHop = req.headers.get('x-forwarded-for')?.split(',').pop()?.trim()
-  // Railway documents X-Real-IP as the client; its X-Forwarded-For can have internal hops
   const ip = process.env.TRUSTED_PROXY === '1' ? lastHop || realIp : realIp || lastHop
   return ip ? rateLimitIdentity(ip) : 'unknown'
 }

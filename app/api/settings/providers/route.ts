@@ -6,15 +6,6 @@ import { listConfigs, upsertConfig, setActiveCustom, ServiceError } from '@/lib/
 import { sanitizeBaseUrl } from '@/lib/aiProviders/validate'
 import { keyDestinationChanged, sameOrigin } from '@/lib/apiSecurity'
 
-/**
- * GET  /api/settings/providers — list this user's configs (masked, no keys).
- * PUT  /api/settings/providers — create/update a provider config.
- *
- * Security: session required; per-user rate limits; Origin checked on
- * mutations (CSRF hardening on top of SameSite cookies); strict whitelist
- * validation; keys never appear in any response.
- */
-
 export async function GET() {
   const session = await auth()
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -44,13 +35,11 @@ export async function PUT(req: NextRequest) {
   }
   const b = body as Record<string, unknown>
 
-  // ── Validation ────────────────────────────────────────────────────────────
   if (!isProviderId(b.provider)) {
     return NextResponse.json({ error: 'Unknown provider' }, { status: 400 })
   }
   const info = PROVIDERS[b.provider]
 
-  // Custom endpoints live in slots 0..9; everything else is slot 0
   let slot = 0
   if (info.id === 'custom' && b.slot !== undefined) {
     slot = Number(b.slot)
@@ -59,7 +48,6 @@ export async function PUT(req: NextRequest) {
     }
   }
 
-  // Activation-only request: flip the active custom endpoint, change nothing else
   if (info.id === 'custom' && b.activateOnly === true) {
     try {
       const config = await setActiveCustom(session.user.id, slot)
@@ -70,7 +58,6 @@ export async function PUT(req: NextRequest) {
     }
   }
 
-  // Key routing: the provider's official API, or OpenRouter
   const via: 'official' | 'openrouter' = b.via === 'openrouter' ? 'openrouter' : 'official'
   if (via === 'openrouter' && (info.id === 'custom' || info.id === 'openrouter' || info.id === 'ollama')) {
     return NextResponse.json({ error: 'OpenRouter routing is not applicable to this provider' }, { status: 400 })
@@ -92,13 +79,12 @@ export async function PUT(req: NextRequest) {
 
   let baseUrl: string | null = null
   if (via === 'openrouter') {
-    // Routed through OpenRouter regardless of the provider's own endpoint
     baseUrl = OPENROUTER_BASE_URL
   } else if (typeof b.baseUrl === 'string' && b.baseUrl.trim()) {
     if (!info.allowsBaseUrl) {
       return NextResponse.json({ error: `${info.label} does not accept a custom base URL` }, { status: 400 })
     }
-    const check = sanitizeBaseUrl(b.baseUrl, /* allowLocal */ info.id === 'ollama' || info.id === 'custom')
+    const check = sanitizeBaseUrl(b.baseUrl, info.id === 'ollama' || info.id === 'custom')
     if (!check.ok) return NextResponse.json({ error: check.error }, { status: 400 })
     baseUrl = check.url
   }
@@ -111,8 +97,6 @@ export async function PUT(req: NextRequest) {
     customName = b.customName.trim().slice(0, 40)
   }
 
-  // Ollama commonly runs keyless — synthesize a placeholder so encryption
-  // and the unified flow still work.
   if (!apiKey && !info.requiresKey) apiKey = 'ollama-local'
 
   try {
@@ -123,7 +107,6 @@ export async function PUT(req: NextRequest) {
       }
     }
     const dto = await upsertConfig(session.user.id, { provider: info.id, slot, via, apiKey, model, baseUrl, customName })
-    // Saving a custom endpoint with makeActive activates it exclusively
     if (info.id === 'custom' && b.makeActive === true) {
       const activated = await setActiveCustom(session.user.id, slot)
       return NextResponse.json({ config: activated })

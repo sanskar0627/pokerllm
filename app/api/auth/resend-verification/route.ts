@@ -1,13 +1,15 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, type NextRequest } from 'next/server'
 import { prisma } from '@/lib/db'
 import { nanoid } from 'nanoid'
 import { sendVerificationEmail } from '@/lib/email'
 import { rateLimit, clientIpFrom } from '@/lib/rateLimit'
-import { hashToken, normalizeEmail, verifyWaitCookie } from '@/lib/apiSecurity'
+import { hashToken, noFasterThan, normalizeEmail, readPasswordProof, sameOrigin, verifyWaitCookie, VERIFY_WAIT_COOKIE } from '@/lib/apiSecurity'
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const startedAt = Date.now()
+  if (!sameOrigin(req)) return NextResponse.json({ error: 'Cross-origin request rejected' }, { status: 403 })
+
   try {
-    // Rate limit per IP first (cheap, before reading body).
     const ip = clientIpFrom(req)
     const ipRl = rateLimit(`resend:ip:${ip}`, 5, 10 * 60 * 1000)
     if (!ipRl.allowed) {
@@ -26,21 +28,21 @@ export async function POST(req: Request) {
       )
     }
 
-    // The same answer in every case below — never reveal whether an account
-    // exists, is verified, or whether the mail went out.
-    const res = NextResponse.json({ message: 'If that email exists, a new verification link has been sent.' })
-    res.cookies.set(verifyWaitCookie(email))
+    const respond = async () => {
+      await noFasterThan(600, startedAt)
+      const res = NextResponse.json({ message: 'If that email exists, a new verification link has been sent.' })
+      const proof = readPasswordProof(req.cookies.get(VERIFY_WAIT_COOKIE)?.value, email)
+      res.cookies.set(verifyWaitCookie(email, proof))
+      return res
+    }
 
-    // Per-email limit: stops anyone from email-bombing one address (max 4 / 15 min, sign-up included).
-    if (!rateLimit(`resend:email:${email}`, 4, 15 * 60 * 1000).allowed) return res
+    if (!rateLimit(`resend:email:${email}`, 4, 15 * 60 * 1000).allowed) return respond()
 
-    // Only a pending password sign-up has anything to verify. Google accounts
-    // must not get a token: it would mark them as an abandoned sign-up.
     const user = await prisma.user.findFirst({
       where: { email, emailVerified: null, passwordHash: { not: null }, accounts: { none: {} } },
       select: { id: true },
     })
-    if (!user) return res
+    if (!user) return respond()
 
     await prisma.verificationToken.deleteMany({
       where: { identifier: email },
@@ -51,12 +53,12 @@ export async function POST(req: Request) {
       data: {
         identifier: email,
         token: hashToken(token),
-        expires: new Date(Date.now() + 15 * 60 * 1000), // 15 minutes
+        expires: new Date(Date.now() + 15 * 60 * 1000),
       },
     })
 
-    void sendVerificationEmail(email, token)   // logs its own failures
-    return res
+    void sendVerificationEmail(email, token)
+    return respond()
   } catch (error) {
     console.error('Resend verification error:', error)
     return NextResponse.json(

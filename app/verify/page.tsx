@@ -26,7 +26,8 @@ function VerifyPageContent() {
   const token = searchParams.get('token')
   const email = searchParams.get('email')
 
-  const [status, setStatus] = useState<'pending' | 'verifying' | 'success' | 'logging-in' | 'error'>('pending')
+  const [status, setStatus] = useState<'pending' | 'verifying' | 'password' | 'success' | 'logging-in' | 'error'>('pending')
+  const [password, setPassword] = useState('')
   const [message, setMessage] = useState('')
   const [resending, setResending] = useState(false)
   const [resendCooldown, setResendCooldown] = useState(0)
@@ -48,25 +49,29 @@ function VerifyPageContent() {
           autoLogin()
         }
       } catch {
-        // Silent fail — keep polling
       }
     }, 3000)
   }
 
-  async function verifyToken(t: string) {
+  async function verifyToken(t: string, typedPassword = '') {
     setStatus('verifying')
+    setMessage('')
     try {
-      // The 'verify-token' provider validates the token, marks the account
-      // verified, consumes the token, and signs the user in — all server-side.
-      // This works even in a brand-new tab (no saved password needed), so the
-      // email link can land directly on the home page.
-      const res = await signIn('verify-token', { token: t, redirect: false })
+      const attempt = () => signIn('verify-token', { token: t, password: typedPassword, redirect: false })
+      let res = await attempt()
+      if (res?.error === 'MissingCSRF') res = await attempt()
 
-      if (res?.ok) {
+      if (res?.ok && !res.error) {
         sessionStorage.removeItem('signup_email')
         setStatus('success')
         setMessage('Email verified! Taking you to the table...')
         window.location.href = '/'
+      } else if (res?.code === 'PASSWORD_NEEDED' || res?.code === 'WRONG_PASSWORD') {
+        setStatus('password')
+        if (res.code === 'WRONG_PASSWORD') setMessage('That is not the password this account was created with.')
+      } else if (res?.code === 'TOO_MANY_ATTEMPTS') {
+        setStatus('error')
+        setMessage('Too many attempts. Please wait 10 minutes and open the link again.')
       } else {
         setStatus('error')
         setMessage('This verification link is invalid or has expired.')
@@ -84,9 +89,6 @@ function VerifyPageContent() {
     setTimeout(() => { window.location.href = '/login' }, 1500)
   }
 
-  // When user lands with ?token= (clicked email link) → verify immediately.
-  // Guard against React StrictMode double-invoke / re-renders so the one-time
-  // token is only consumed once.
   useEffect(() => {
     if (token && !verifyOnce.current) {
       verifyOnce.current = true
@@ -94,7 +96,6 @@ function VerifyPageContent() {
     }
   }, [token])
 
-  // When user lands with ?email= (just signed up, waiting) → poll for verification
   useEffect(() => {
     if (!token && email && status === 'pending') {
       startPolling(email)
@@ -104,7 +105,6 @@ function VerifyPageContent() {
       if (cooldownRef.current) clearInterval(cooldownRef.current)
     }
   }, [token, email, status])
-
 
   async function handleResend() {
     if (!email || resending || resendCooldown > 0) return
@@ -120,9 +120,7 @@ function VerifyPageContent() {
       const data = await res.json()
       if (res.ok) {
         setResendSuccess(true)
-        // Auto-hide success message after 5 seconds
         setTimeout(() => setResendSuccess(false), 5000)
-        // Start 60s cooldown
         setResendCooldown(60)
         cooldownRef.current = setInterval(() => {
           setResendCooldown(prev => {
@@ -147,14 +145,12 @@ function VerifyPageContent() {
 
   return (
     <main className="relative w-full min-h-screen overflow-hidden bg-[#080510] flex items-center justify-center">
-      {/* Background images */}
       <picture>
         <source media="(min-width: 1024px)" srcSet="/images/home-bg-desktop.webp" />
         <img src="/images/home-bg-mobile.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
       </picture>
       <div className="absolute inset-0 bg-black/55" />
 
-      {/* Ambient glow */}
       <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] pointer-events-none"
            style={{ background: 'radial-gradient(circle, rgba(255,215,0,0.03) 0%, transparent 70%)' }} />
 
@@ -164,7 +160,6 @@ function VerifyPageContent() {
           animate="show"
           variants={stagger}
         >
-          {/* Spade emblem */}
           <motion.div variants={scaleFade} className="flex justify-center mb-[-22px] relative z-20">
             <motion.div
               className="w-[52px] h-[52px] rounded-full flex items-center justify-center"
@@ -193,7 +188,6 @@ function VerifyPageContent() {
             </motion.div>
           </motion.div>
 
-          {/* Card */}
           <motion.div
             variants={fadeUp}
             className="relative rounded-[20px]"
@@ -203,7 +197,6 @@ function VerifyPageContent() {
               backdropFilter: 'blur(40px)',
             }}
           >
-            {/* Top shimmer */}
             <div className="absolute top-0 left-0 right-0 h-[1px] overflow-hidden">
               <motion.div
                 className="h-full w-[60%]"
@@ -213,7 +206,6 @@ function VerifyPageContent() {
               />
             </div>
 
-            {/* Corner accents */}
             <div className="absolute top-0 left-0 w-16 h-16 pointer-events-none"
                  style={{ background: 'radial-gradient(circle at 0% 0%, rgba(255,215,0,0.03) 0%, transparent 70%)' }} />
             <div className="absolute top-0 right-0 w-16 h-16 pointer-events-none"
@@ -222,7 +214,6 @@ function VerifyPageContent() {
             <div className="relative px-8 sm:px-10 pt-14 pb-8">
               <AnimatePresence mode="wait">
 
-                {/* ── PENDING: Waiting for email verification ── */}
                 {!token && status === 'pending' && (
                   <motion.div
                     key="pending"
@@ -232,7 +223,6 @@ function VerifyPageContent() {
                     transition={{ duration: 0.4 }}
                     className="text-center"
                   >
-                    {/* Animated envelope */}
                     <motion.div
                       className="mx-auto mb-6 w-16 h-16 rounded-2xl flex items-center justify-center"
                       style={{
@@ -281,7 +271,6 @@ function VerifyPageContent() {
                       Can&apos;t find it? Check your spam folder.
                     </motion.p>
 
-                    {/* Polling indicator */}
                     <motion.div
                       className="mt-6 flex items-center justify-center gap-2.5"
                       animate={{ opacity: [0.4, 1, 0.4] }}
@@ -309,7 +298,6 @@ function VerifyPageContent() {
                       </p>
                     </motion.div>
 
-                    {/* Resend button */}
                     <div className="mt-6 pt-5 border-t border-white/[0.04]">
                       <motion.button
                         type="button"
@@ -343,7 +331,6 @@ function VerifyPageContent() {
                         )}
                       </motion.button>
 
-                      {/* Resend feedback */}
                       <AnimatePresence>
                         {resendSuccess && (
                           <motion.div
@@ -384,7 +371,6 @@ function VerifyPageContent() {
                       </AnimatePresence>
                     </div>
 
-                    {/* Back to login */}
                     <motion.p
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
@@ -398,7 +384,6 @@ function VerifyPageContent() {
                   </motion.div>
                 )}
 
-                {/* ── VERIFYING: Spinner ── */}
                 {status === 'verifying' && (
                   <motion.div
                     key="verifying"
@@ -419,7 +404,47 @@ function VerifyPageContent() {
                   </motion.div>
                 )}
 
-                {/* ── SUCCESS / LOGGING IN ── */}
+                {status === 'password' && token && (
+                  <motion.form
+                    key="password"
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                    transition={{ duration: 0.4 }}
+                    className="text-center py-4"
+                    onSubmit={e => { e.preventDefault(); verifyToken(token, password) }}
+                  >
+                    <h2 className="font-game text-[20px] font-bold text-white tracking-wide mb-2">
+                      Confirm it&apos;s you
+                    </h2>
+                    <p className="font-game text-[13px] text-white/40 mb-6 leading-relaxed">
+                      You opened this link on a different device or browser. Enter the password you chose when you signed up.
+                    </p>
+                    <input
+                      type="password"
+                      aria-label="Password"
+                      value={password}
+                      onChange={e => setPassword(e.target.value)}
+                      required autoFocus autoComplete="current-password"
+                      placeholder="Your password"
+                      className="w-full rounded-xl px-4 py-3.5 mb-3 font-game text-[13.5px] text-white/90 font-medium placeholder:text-white/20 bg-white/[0.03] border border-white/[0.07] focus:outline-none focus:border-[#FFD700]/35 transition-colors duration-200"
+                    />
+                    {message && <p role="alert" className="font-game text-[12px] text-red-400/80 font-medium mb-3">{message}</p>}
+                    <button
+                      type="submit"
+                      className="w-full py-3 rounded-xl font-game text-[13px] font-semibold transition-all duration-200 hover:opacity-90"
+                      style={{ color: '#1a0a2e', background: 'linear-gradient(135deg, #FFD700 0%, #D4A537 60%, #C49630 100%)' }}
+                    >
+                      Verify my email
+                    </button>
+                    <p className="mt-5 font-game text-[12px] font-medium">
+                      <Link href="/forgot-password" className="text-white/30 hover:text-white/50 transition-colors duration-200 underline underline-offset-2 decoration-white/10 hover:decoration-white/20">
+                        Forgot it, or never signed up? Set a new password
+                      </Link>
+                    </p>
+                  </motion.form>
+                )}
+
                 {(status === 'success' || status === 'logging-in') && (
                   <motion.div
                     key="success"
@@ -429,7 +454,6 @@ function VerifyPageContent() {
                     transition={{ duration: 0.5 }}
                     className="text-center py-4"
                   >
-                    {/* Success checkmark */}
                     <motion.div
                       className="mx-auto mb-6 w-16 h-16 rounded-full flex items-center justify-center"
                       style={{
@@ -489,7 +513,6 @@ function VerifyPageContent() {
                   </motion.div>
                 )}
 
-                {/* ── ERROR ── */}
                 {status === 'error' && (
                   <motion.div
                     key="error"
@@ -499,7 +522,6 @@ function VerifyPageContent() {
                     transition={{ duration: 0.4 }}
                     className="text-center py-4"
                   >
-                    {/* Error icon */}
                     <motion.div
                       className="mx-auto mb-6 w-16 h-16 rounded-full flex items-center justify-center"
                       style={{
@@ -524,7 +546,6 @@ function VerifyPageContent() {
                       {message}
                     </p>
 
-                    {/* Expired/consumed link but we know the address → one-click resend */}
                     {email && (
                       <button
                         onClick={handleResend}

@@ -1,12 +1,9 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
+import { signIn } from 'next-auth/react'
 import { motion, AnimatePresence } from 'framer-motion'
 
-/* ──────────────────────────────────────────────────────────────────────────
-   Motion variants — TRANSFORM ONLY (no opacity / blur in page-level initials,
-   they get stuck on Next.js back-navigation).
-   ────────────────────────────────────────────────────────────────────────── */
 const stagger = {
   hidden: {},
   show: { transition: { staggerChildren: 0.07, delayChildren: 0.12 } },
@@ -20,10 +17,8 @@ const scaleFade = {
   show: { scale: 1, transition: { duration: 0.6, ease: [0.25, 0.46, 0.45, 0.94] as const } },
 }
 
-/* Brand accent — gold, consistent with login/home/lobby */
 const GOLD = '#FFD700'
 
-/* ── Small inline icons ─────────────────────────────────────────────────── */
 function UserIcon({ c = 'currentColor' }: { c?: string }) {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -54,31 +49,17 @@ export default function SignupPage() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [googleLoading, setGoogleLoading] = useState(false)
-  const [csrfToken, setCsrfToken] = useState('')
   const [focused, setFocused] = useState<'name' | 'email' | 'password' | null>(null)
-  const googleFormRef = useRef<HTMLFormElement>(null)
 
-  // Restore saved form data from sessionStorage (in useEffect to avoid hydration mismatch)
   useEffect(() => {
     const savedName = sessionStorage.getItem('signup_form_name')
     const savedEmail = sessionStorage.getItem('signup_form_email')
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: one-time form restore from sessionStorage
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (savedName) setName(savedName)
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: one-time form restore from sessionStorage
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (savedEmail) setEmail(savedEmail)
   }, [])
 
-  useEffect(() => {
-    fetch('/api/auth/csrf')
-      .then(r => {
-        if (!r.ok) throw new Error(`CSRF fetch failed: ${r.status}`)
-        return r.json()
-      })
-      .then(data => setCsrfToken(data.csrfToken))
-      .catch(err => console.warn('[signup] CSRF fetch error:', err.message))
-  }, [])
-
-  // Persist form values as user types
   useEffect(() => {
     if (name) sessionStorage.setItem('signup_form_name', name)
   }, [name])
@@ -112,10 +93,12 @@ export default function SignupPage() {
 
   function handleGoogleSignup() {
     setGoogleLoading(true)
-    googleFormRef.current?.submit()
+    signIn('google', { redirectTo: '/' }).catch(() => {
+      setGoogleLoading(false)
+      setError('Could not start Google sign-in. Please try again.')
+    })
   }
 
-  /* Shared input shell styles */
   const fieldShadow = (active: boolean) =>
     active
       ? '0 0 0 1.5px rgba(255,215,0,0.40), 0 0 22px rgba(255,215,0,0.12), inset 0 1px 2px rgba(0,0,0,0.25)'
@@ -128,10 +111,8 @@ export default function SignupPage() {
 
   return (
     <main className="relative w-full min-h-screen overflow-hidden bg-[#071417]">
-      {/* Background */}
       <img src="/images/signuppage.webp" alt="" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" />
 
-      {/* Cinematic grade — deepen edges, lift the marble-right where the form lives */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{ background: 'linear-gradient(90deg, rgba(5,14,16,0.55) 0%, rgba(5,14,16,0.12) 32%, rgba(5,14,16,0.0) 55%, rgba(5,14,16,0.35) 100%)' }}
@@ -140,21 +121,17 @@ export default function SignupPage() {
         className="absolute inset-0 pointer-events-none"
         style={{ background: 'radial-gradient(120% 90% at 50% 0%, transparent 55%, rgba(4,11,13,0.55) 100%)' }}
       />
-      {/* Soft scrim seating the card against the bright marble (right side) */}
       <div
         className="absolute inset-y-0 right-0 w-full lg:w-1/2 pointer-events-none"
         style={{ background: 'radial-gradient(60% 70% at 62% 50%, rgba(6,16,19,0.62) 0%, rgba(6,16,19,0.30) 45%, transparent 78%)' }}
       />
-      {/* Fine film grain for texture / cohesion */}
       <div
         className="absolute inset-0 pointer-events-none opacity-[0.05] mix-blend-overlay"
         style={{ backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\")" }}
       />
 
-      {/* Grid — door / brand on left, form on right */}
       <div className="relative z-10 grid grid-cols-1 lg:grid-cols-2 min-h-screen">
 
-        {/* ── LEFT — Brand & value over the vault door ── */}
         <div className="hidden lg:flex flex-col justify-center relative">
           <motion.div
             initial="hidden"
@@ -162,7 +139,6 @@ export default function SignupPage() {
             variants={stagger}
             className="relative z-10 flex flex-col items-start pl-[11%] xl:pl-[13%] pr-8 max-w-[480px]"
           >
-            {/* Eyebrow rule */}
             <motion.div variants={fadeUp} className="flex items-center gap-2.5 mb-6">
               <div className="w-12 h-[2px]" style={{ background: 'linear-gradient(90deg, #FFD700, rgba(255,215,0,0))' }} />
               <div className="w-1.5 h-1.5 rotate-45" style={{ background: 'rgba(255,215,0,0.8)', boxShadow: '0 0 10px rgba(255,215,0,0.5)' }} />
@@ -171,7 +147,6 @@ export default function SignupPage() {
               </span>
             </motion.div>
 
-            {/* Headline */}
             <motion.h1 variants={fadeUp} className="leading-[1.15]">
               <span
                 className="font-game text-[17px] xl:text-[19px] font-semibold tracking-[6px] uppercase block"
@@ -199,7 +174,6 @@ export default function SignupPage() {
               sharpest AI minds ever built.
             </motion.p>
 
-            {/* Premium value rows */}
             <motion.ul variants={fadeUp} className="mt-9 space-y-4">
               {[
                 { t: 'Heads-up vs Claude, GPT & Gemini', s: 'Bluff, read, and outplay frontier models' },
@@ -228,7 +202,6 @@ export default function SignupPage() {
           </motion.div>
         </div>
 
-        {/* ── RIGHT — Signup form over the marble ── */}
         <div className="flex items-center justify-center p-6 lg:px-[8%] xl:px-[10%] lg:py-0">
           <motion.div
             initial="hidden"
@@ -236,13 +209,11 @@ export default function SignupPage() {
             variants={stagger}
             className="w-full max-w-[406px]"
           >
-            {/* Mobile header */}
             <motion.div variants={fadeUp} className="lg:hidden text-center mb-6">
               <p className="font-game text-[11px] tracking-[5px] uppercase mb-1.5" style={{ color: 'rgba(255,215,0,0.7)' }}>Open the vault to</p>
               <h1 className="font-pixel text-[26px] text-white tracking-[4px]" style={{ textShadow: '0 0 30px rgba(255,215,0,0.18)' }}>POKER</h1>
             </motion.div>
 
-            {/* Spade emblem */}
             <motion.div variants={scaleFade} className="flex justify-center mb-[-26px] relative z-20">
               <motion.div
                 className="w-[58px] h-[58px] rounded-full flex items-center justify-center"
@@ -273,7 +244,6 @@ export default function SignupPage() {
               </motion.div>
             </motion.div>
 
-            {/* ── Card ── */}
             <motion.div
               variants={fadeUp}
               className="relative rounded-[22px]"
@@ -284,13 +254,11 @@ export default function SignupPage() {
                 WebkitBackdropFilter: 'blur(44px)',
               }}
             >
-              {/* Gold hairline frame (inset) */}
               <div
                 className="absolute inset-[5px] rounded-[18px] pointer-events-none"
                 style={{ boxShadow: 'inset 0 0 0 1px rgba(255,215,0,0.10)' }}
               />
 
-              {/* Top shimmer */}
               <div className="absolute top-0 left-6 right-6 h-px overflow-hidden rounded-full">
                 <motion.div
                   className="h-full w-[55%]"
@@ -300,7 +268,6 @@ export default function SignupPage() {
                 />
               </div>
 
-              {/* Corner filigree marks (echo the vault gold) */}
               {[
                 'top-3 left-3 border-t border-l',
                 'top-3 right-3 border-t border-r',
@@ -312,7 +279,6 @@ export default function SignupPage() {
 
               <div className="relative px-8 sm:px-9 pt-14 pb-8">
 
-                {/* Header */}
                 <motion.div variants={stagger} initial="hidden" animate="show" className="text-center mb-7">
                   <motion.h2 variants={fadeUp} className="font-game text-[23px] font-bold text-white tracking-wide">
                     Create your account
@@ -322,10 +288,8 @@ export default function SignupPage() {
                   </motion.p>
                 </motion.div>
 
-                {/* Form */}
                 <motion.form onSubmit={handleSubmit} variants={stagger} initial="hidden" animate="show" className="space-y-[18px]">
 
-                  {/* Name */}
                   <motion.div variants={fadeUp}>
                     <label className="font-game text-[11px] text-white/45 block mb-2 font-semibold tracking-[1.5px] uppercase">Name</label>
                     <motion.div
@@ -351,7 +315,6 @@ export default function SignupPage() {
                     </motion.div>
                   </motion.div>
 
-                  {/* Email */}
                   <motion.div variants={fadeUp}>
                     <label className="font-game text-[11px] text-white/45 block mb-2 font-semibold tracking-[1.5px] uppercase">Email</label>
                     <motion.div
@@ -376,7 +339,6 @@ export default function SignupPage() {
                     </motion.div>
                   </motion.div>
 
-                  {/* Password */}
                   <motion.div variants={fadeUp}>
                     <label className="font-game text-[11px] text-white/45 block mb-2 font-semibold tracking-[1.5px] uppercase">Password</label>
                     <motion.div
@@ -413,7 +375,6 @@ export default function SignupPage() {
                     </motion.div>
                   </motion.div>
 
-                  {/* Error */}
                   <AnimatePresence>
                     {error && (
                       <motion.div
@@ -431,7 +392,6 @@ export default function SignupPage() {
                     )}
                   </AnimatePresence>
 
-                  {/* Create Account Button */}
                   <motion.div variants={fadeUp} className="pt-1.5">
                     <motion.button
                       type="submit"
@@ -466,23 +426,17 @@ export default function SignupPage() {
                   </motion.div>
                 </motion.form>
 
-                {/* Divider */}
                 <motion.div variants={fadeUp} initial="hidden" animate="show" className="flex items-center gap-3.5 my-5">
                   <motion.div className="flex-1 h-px" style={{ background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.10))' }} initial={{ scaleX: 0, originX: 1 }} animate={{ scaleX: 1 }} transition={{ duration: 0.6, delay: 0.7, ease: 'easeOut' }} />
                   <span className="font-game text-[10px] text-white/25 uppercase tracking-[2px] font-semibold">or</span>
                   <motion.div className="flex-1 h-px" style={{ background: 'linear-gradient(90deg, rgba(255,255,255,0.10), transparent)' }} initial={{ scaleX: 0, originX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.6, delay: 0.7, ease: 'easeOut' }} />
                 </motion.div>
 
-                {/* Google */}
-                <form ref={googleFormRef} action="/api/auth/signin/google" method="POST" className="hidden">
-                  <input type="hidden" name="csrfToken" value={csrfToken} />
-                  <input type="hidden" name="callbackUrl" value="/" />
-                </form>
                 <motion.div initial={{ y: 12 }} animate={{ y: 0 }} transition={{ duration: 0.5, delay: 0.8, ease: [0.25, 0.46, 0.45, 0.94] as const }}>
                   <motion.button
                     type="button"
                     onClick={handleGoogleSignup}
-                    disabled={googleLoading || !csrfToken}
+                    disabled={googleLoading}
                     whileHover={{ backgroundColor: 'rgba(255,255,255,0.055)', borderColor: 'rgba(255,255,255,0.14)' }}
                     whileTap={{ scale: 0.98 }}
                     className="w-full flex items-center justify-center gap-2.5 py-3 rounded-xl
@@ -505,7 +459,6 @@ export default function SignupPage() {
                   </motion.button>
                 </motion.div>
 
-                {/* Login link */}
                 <motion.p initial={{ y: 8 }} animate={{ y: 0 }} transition={{ duration: 0.5, delay: 0.9 }} className="text-center mt-6 font-game text-[12px] text-white/35 font-medium">
                   Already have an account?{' '}
                   <a href="/login" className="text-[#FFD700] hover:text-[#FFE27A] transition-colors duration-200 font-semibold cursor-pointer relative z-50">
@@ -515,7 +468,6 @@ export default function SignupPage() {
               </div>
             </motion.div>
 
-            {/* Trust footnote */}
             <motion.p variants={fadeUp} className="text-center mt-5 font-game text-[11px] text-white/30 flex items-center justify-center gap-1.5">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="rgba(255,215,0,0.5)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
               Encrypted &amp; secure. We never share your details.

@@ -6,51 +6,49 @@ import { PrismaAdapter } from '@auth/prisma-adapter'
 import { compare } from 'bcryptjs'
 import { prisma } from '@/lib/db'
 import { rateLimit, clientIpFrom, UNKNOWN_CLIENT } from '@/lib/rateLimit'
-import { hashToken, normalizeEmail } from '@/lib/apiSecurity'
+import { hashToken, normalizeEmail, passwordProof, readPasswordProof, safeEqual, VERIFY_WAIT_COOKIE } from '@/lib/apiSecurity'
+import { isSessionRevoked, sessionStart, SESSION_MAX_AGE_SEC } from '@/lib/sessions'
 
-/** A login failure the client may know the reason of (signIn() returns it as `code`). */
 class LoginError extends CredentialsSignin {
-  constructor(code: 'TOO_MANY_ATTEMPTS' | 'EMAIL_NOT_VERIFIED') {
+  constructor(code: 'TOO_MANY_ATTEMPTS' | 'EMAIL_NOT_VERIFIED' | 'PASSWORD_NEEDED' | 'WRONG_PASSWORD') {
     super(code)
     this.code = code
   }
 }
 
-/** bcrypt hash (cost 12) of discarded random bytes: nothing matches it. */
 const DUMMY_HASH = '$2b$12$ucgCdBLQWoSLeSV.TLKqDuPDnCia8AWf8vZN88Xi8C6OfvgGWNZjW'
 
-/**
- * Use up an emailed one-time token: marks its account verified and returns the
- * user, or null if the token is unknown, used or expired. Deleting comes first
- * so two simultaneous requests can't both succeed. Expired tokens are left for
- * lib/cleanup.ts, which needs them to find abandoned sign-ups.
- */
-export async function consumeVerificationToken(rawToken: string) {
+async function consumeVerificationToken(rawToken: string, cookies: string, password: string) {
   const token = hashToken(rawToken)
   const vt = await prisma.verificationToken.findUnique({ where: { token } })
   if (!vt || vt.expires < new Date()) return null
 
-  const { count } = await prisma.verificationToken.deleteMany({ where: { token } })
-  if (count === 0) return null
-
   const user = await prisma.user.findUnique({ where: { email: vt.identifier } })
   if (!user) return null
 
+  if (!user.emailVerified && user.passwordHash) {
+    const cookie = cookies.split(/;\s*/).find(c => c.startsWith(`${VERIFY_WAIT_COOKIE}=`))?.slice(VERIFY_WAIT_COOKIE.length + 1)
+    const sameBrowser = safeEqual(readPasswordProof(cookie, vt.identifier), passwordProof(vt.identifier, user.passwordHash))
+    if (!sameBrowser) {
+      if (!password) throw new LoginError('PASSWORD_NEEDED')
+      if (!await compare(password, user.passwordHash)) throw new LoginError('WRONG_PASSWORD')
+    }
+  }
+
+  const { count } = await prisma.verificationToken.deleteMany({ where: { token } })
+  if (count === 0) return null
+
   if (!user.emailVerified) {
-    await prisma.user.update({
-      where: { id: user.id },
+    const verified = await prisma.user.updateMany({
+      where: { id: user.id, passwordHash: user.passwordHash },
       data: { emailVerified: new Date() },
     })
+    if (verified.count === 0) return null
   }
 
   return { id: user.id, name: user.name, email: user.email, image: user.image }
 }
 
-/**
- * Google proved who owns this address. If the account was still unverified, any
- * password on it was set by someone who never proved that, possibly an attacker
- * who registered the address in advance, so drop it along with pending links.
- */
 async function claimEmailFromGoogle(email: string): Promise<void> {
   const { count } = await prisma.user.updateMany({
     where: { email, emailVerified: null },
@@ -62,7 +60,7 @@ async function claimEmailFromGoogle(email: string): Promise<void> {
 export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
   adapter: PrismaAdapter(prisma) as Adapter,
-  session: { strategy: 'jwt' },
+  session: { strategy: 'jwt', maxAge: SESSION_MAX_AGE_SEC },
   pages: {
     signIn: '/login',
   },
@@ -70,11 +68,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID!,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-      // If a user already signed up with this email (e.g. via email/password),
-      // link this Google sign-in to that existing account instead of failing
-      // with OAuthAccountNotLinked. Safe because the signIn callback below
-      // requires a Google-verified email and first drops any password that was
-      // set without verifying — only enable this for providers that verify emails.
       allowDangerousEmailAccountLinking: true,
     }),
     Credentials({
@@ -90,9 +83,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           return null
         }
 
-        // Brute-force protection per 15 minutes. The tight limit is per email AND
-        // client, so a stranger can't lock you out of your own account; the wider
-        // ones stop guessing spread over many clients or many accounts.
         const ip = clientIpFrom(request)
         const windowMs = 15 * 60 * 1000
         if (
@@ -103,17 +93,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           throw new LoginError('TOO_MANY_ATTEMPTS')
         }
 
+        const startedAt = Date.now()
         const user = await prisma.user.findUnique({
           where: { email },
         })
 
-        // Always do the bcrypt work, so response time doesn't reveal accounts
         const isValid = await compare(password, user?.passwordHash ?? DUMMY_HASH)
         if (!user?.passwordHash || !isValid) {
           return null
         }
 
-        // Only reached with the correct password, so this leaks nothing
         if (!user.emailVerified) {
           throw new LoginError('EMAIL_NOT_VERIFIED')
         }
@@ -123,37 +112,34 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           name: user.name,
           email: user.email,
           image: user.image,
+          authAt: startedAt,
         }
       },
     }),
-    // Email-verification link sign-in. Clicking the link in the verification
-    // email opens a fresh tab with no saved password, so we log the user in
-    // using the one-time verification token itself: validate it, mark the
-    // account verified, consume the token, and return the user (creates a
-    // session). This lets the link land directly on the home page.
     Credentials({
       id: 'verify-token',
       name: 'verify-token',
       credentials: {
         token: { label: 'Token', type: 'text' },
+        password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials) {
-        const { token } = credentials
+      async authorize(credentials, request) {
+        const { token, password } = credentials
         if (typeof token !== 'string' || !token) return null
-        return consumeVerificationToken(token)
+        const ip = clientIpFrom(request)
+        const limit = ip === UNKNOWN_CLIENT ? 200 : 20
+        if (!rateLimit(`verify:${ip}`, limit, 10 * 60 * 1000).allowed) throw new LoginError('TOO_MANY_ATTEMPTS')
+        return consumeVerificationToken(token, request.headers.get('cookie') ?? '', typeof password === 'string' ? password : '')
       },
     }),
   ],
   events: {
-    // First Google sign-in: the row was created just now, after the signIn
-    // callback, and Auth.js leaves emailVerified empty for OAuth users.
     async linkAccount({ account, profile }) {
       const email = profile.email?.toLowerCase()
       if (account.provider === 'google' && email) await claimEmailFromGoogle(email)
     },
   },
   callbacks: {
-    // Runs before Auth.js links the Google login to an existing account
     async signIn({ account, profile }) {
       if (account?.provider !== 'google') return true
       const email = profile?.email?.toLowerCase()
@@ -174,8 +160,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async jwt({ token, user }) {
       if (user) {
         token.id = user.id
+        token.authAt = (user as { authAt?: number }).authAt ?? Date.now()
+        return token
       }
-      return token
+      const userId = (token.id ?? token.sub) as string | undefined
+      return userId && await isSessionRevoked(userId, sessionStart(token)) ? null : token
     },
     async session({ session, token }) {
       if (session.user && token.id) {

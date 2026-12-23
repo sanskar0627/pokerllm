@@ -3,15 +3,8 @@ import { prisma } from '@/lib/db'
 import { rateLimit, clientIpFrom } from '@/lib/rateLimit'
 import { normalizeEmail, readVerifyWait, VERIFY_WAIT_COOKIE } from '@/lib/apiSecurity'
 
-/**
- * Polled by the verify page. Only answers the browser that signed up (or asked
- * for a new link), and only about a verification that happened since then — see
- * readVerifyWait. Everything else is "not verified".
- */
 export async function GET(req: NextRequest) {
   try {
-    // Rate limit: 20 requests per minute per IP
-    // (verify page polls every 3s, so ~20/min is generous for one user)
     const ip = clientIpFrom(req)
     const rl = rateLimit(`check-verified:${ip}`, 20, 60_000)
     if (!rl.allowed) {

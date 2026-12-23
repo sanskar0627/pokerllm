@@ -10,7 +10,6 @@ export async function GET() {
 
   const userId = session.user.id
 
-  // Fetch game records + AI profiles in parallel
   const [gameRecords, aiProfiles, user] = await Promise.all([
     prisma.gameRecord.findMany({
       where: { userId },
@@ -25,8 +24,6 @@ export async function GET() {
     }),
   ])
 
-  // Compute stats
-  // Watched games are history only: the user didn't play them
   const played = gameRecords.filter((g: { result: string | null }) => g.result !== 'watched')
   const totalGames = played.length
   const watched = gameRecords.length - totalGames
@@ -35,7 +32,6 @@ export async function GET() {
   const abandoned = played.filter((g: { result: string | null }) => g.result === 'abandoned').length
   const winRate = totalGames > 0 ? Math.round((wins / totalGames) * 100) : 0
 
-  // Count games per AI model
   const aiModelCounts: Record<string, number> = {}
   for (const record of played) {
     for (const model of record.models) {
@@ -43,14 +39,11 @@ export async function GET() {
     }
   }
 
-  // Find favorite AI (most played against)
   const favoriteAI = Object.entries(aiModelCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
 
-  // Calculate win streak (current and longest)
   let currentStreak = 0
   let longestStreak = 0
   let tempStreak = 0
-  // played is sorted desc by createdAt
   for (const record of played) {
     if (record.result === 'win') {
       tempStreak++
@@ -59,7 +52,6 @@ export async function GET() {
       tempStreak = 0
     }
   }
-  // Current streak = from most recent game backwards
   for (const record of played) {
     if (record.result === 'win') {
       currentStreak++
@@ -68,7 +60,6 @@ export async function GET() {
     }
   }
 
-  // Total rounds played
   const totalRounds = played.reduce((sum: number, g: { rounds: number }) => sum + g.rounds, 0)
 
   return NextResponse.json({

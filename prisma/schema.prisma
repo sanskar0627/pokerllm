@@ -7,8 +7,6 @@ datasource db {
   provider = "postgresql"
 }
 
-// ─── Auth tables (NextAuth / Auth.js compatible) ─────────────────────────────
-
 model User {
   id            String    @id @default(cuid())
   name          String?
@@ -64,15 +62,13 @@ model VerificationToken {
   @@unique([identifier, token])
 }
 
-// ─── Game history ────────────────────────────────────────────────────────────
-
 model GameRecord {
   id         String   @id @default(cuid())
   userId     String
-  gameId     String   // matches the in-memory socket game ID
-  models     String[] // which AI models were used
-  rounds     Int      // how many rounds played
-  result     String?  // 'win' | 'loss' | 'abandoned' | 'watched' (spectated, not counted in stats)
+  gameId     String
+  models     String[]
+  rounds     Int
+  result     String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -82,38 +78,34 @@ model GameRecord {
   @@index([gameId])
 }
 
-// ─── AI Memory (per-user, per-model) ────────────────────────────────────────
-// Each AI model builds a separate profile for each user it plays against.
-// Memory persists across games and server restarts.
-
 model AiPlayerProfile {
   id           String   @id @default(cuid())
-  userId       String                          // which human player this profile is about
-  aiModel      String                          // 'claude' | 'chatgpt' | 'gemini' | etc.
+  userId       String
+  aiModel      String
   gamesPlayed  Int      @default(0)
   wins         Int      @default(0)
   losses       Int      @default(0)
-  overallStyle String   @default("Unknown")    // TAG, LAG, Calling Station, etc.
-  traits       String[] @default([])           // behavioral patterns
-  patterns     String[] @default([])           // strategic observations from reflections
+  overallStyle String   @default("Unknown")
+  traits       String[] @default([])
+  patterns     String[] @default([])
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   updatedAt DateTime @updatedAt
   createdAt DateTime @default(now())
 
-  @@unique([userId, aiModel])                  // one profile per user per AI model
+  @@unique([userId, aiModel])
   @@index([aiModel])
 }
 
 model AiNote {
   id        String   @id @default(cuid())
-  aiModel   String                             // which AI model wrote this note
-  userId    String                             // whose game session produced this note
-  text      String                             // the actual note content (max 200 chars)
-  category  String                             // strategy | opponent | rule | bluff | pattern | mistake | general
-  gameId    String                             // which game this came from
-  phase     String?                            // optional: which game phase
+  aiModel   String
+  userId    String
+  text      String
+  category  String
+  gameId    String
+  phase     String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -125,42 +117,37 @@ model AiNote {
 
 model AiGlobalInsight {
   id        String   @id @default(cuid())
-  aiModel   String                             // which AI model generated this
-  text      String                             // general poker wisdom (not player-specific)
-  source    String?                            // 'reflection' | 'game_learning'
+  aiModel   String
+  text      String
+  source    String?
 
   createdAt DateTime @default(now())
 
-  @@unique([aiModel, text])                    // no duplicate insights per model
+  @@unique([aiModel, text])
   @@index([aiModel])
 }
 
-// ─── BYOK AI Provider Settings ───────────────────────────────────────────────
-// One row per (user, provider). API keys are AES-256-GCM encrypted with the
-// owner's userId as AAD — see lib/aiProviders/crypto.ts and
-// docs/AI_PROVIDER_SETTINGS.md for the full security design.
-
 model AiProviderConfig {
   id              String    @id @default(cuid())
-  userId          String                           // owner — every read/write is scoped to this
-  provider        String                           // whitelisted id: claude|chatgpt|gemini|grok|deepseek|groq|mistral|openrouter|ollama|custom
-  slot            Int       @default(0)            // custom provider supports multiple endpoints (slot 0..N); 0 for all others
-  via             String    @default("official")   // 'official' | 'openrouter' — which key/route this config uses
-  encryptedKey    String                           // v1.<iv>.<ciphertext>.<tag> (base64url) — never returned by the API
-  keyLast4        String                           // display-only suffix for "••••1234"
-  model           String                           // user-selected model id for this provider
-  customName      String?                          // display name for the "custom" provider
-  baseUrl         String?                          // endpoint for custom / ollama providers
-  isActive        Boolean   @default(true)         // soft-disable without deleting the key
-  status          String    @default("unverified") // unverified | valid | invalid
-  lastValidatedAt DateTime?                        // when the key last passed a live check
-  lastError       String?                          // sanitized reason the last validation failed
+  userId          String
+  provider        String
+  slot            Int       @default(0)
+  via             String    @default("official")
+  encryptedKey    String
+  keyLast4        String
+  model           String
+  customName      String?
+  baseUrl         String?
+  isActive        Boolean   @default(true)
+  status          String    @default("unverified")
+  lastValidatedAt DateTime?
+  lastError       String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@unique([userId, provider, slot])               // one config per provider slot per user
+  @@unique([userId, provider, slot])
   @@index([userId])
 }
