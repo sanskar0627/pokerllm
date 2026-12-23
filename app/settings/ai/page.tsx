@@ -6,13 +6,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import { PROVIDER_LIST, type ProviderId, type ProviderInfo, type ProviderConfigDTO } from '@/lib/aiProviders/catalog'
-import { ModelLogo } from '@/components/lobby/ModelLogo'
-
-/* ─────────────────────────────────────────────────────────────────────────────
-   AI Provider Settings — BYOK management.
-   Keys are write-only from this page's perspective: after saving, the server
-   only ever returns the last 4 characters.
-   ──────────────────────────────────────────────────────────────────────────── */
+import { ModelLogo, hasLogo } from '@/components/lobby/ModelLogo'
 
 type Busy = 'save' | 'test' | 'delete' | null
 
@@ -43,15 +37,13 @@ function emptyCardState(info: ProviderInfo, cfg?: ProviderConfigDTO): CardState 
   }
 }
 
-/* ── Small bits ─────────────────────────────────────────────────────────── */
-
 function StatusChip({ cfg }: { cfg?: ProviderConfigDTO }) {
   if (!cfg) {
-    return <span className="font-game text-[10px] font-semibold px-2 py-0.5 rounded-full border border-white/10 text-white/30 bg-white/[0.03]">Not connected</span>
+    return <span className="font-game text-[10px] font-semibold px-2 py-0.5 rounded-full border border-white/10 text-white/65 bg-white/[0.03]">Not connected</span>
   }
   if (cfg.status === 'valid') {
     return (
-      <span className="font-game text-[10px] font-semibold px-2 py-0.5 rounded-full border border-emerald-400/30 text-emerald-300 bg-emerald-500/10 flex items-center gap-1">
+      <span className="font-game text-[10px] font-semibold px-2 py-0.5 rounded-full border border-emerald-400/30 text-emerald-300 bg-emerald-500/10 inline-flex w-fit items-center gap-1">
         <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
         Connected ••••{cfg.keyLast4}
       </span>
@@ -69,11 +61,9 @@ function Spinner({ dark = false }: { dark?: boolean }) {
 
 const inputCls =
   'w-full rounded-lg px-3.5 py-2.5 font-game text-[13px] text-white/90 panel-inset ' +
-  'placeholder:text-white/20 focus:outline-none focus:border-[#FFD700]/40 transition-colors duration-200'
+  'placeholder:text-white/45 focus:outline-none focus:border-[#FFD700]/40 transition-colors duration-200'
 
-const labelCls = 'font-game text-[10px] text-white/40 block mb-1.5 font-semibold tracking-[1.5px] uppercase'
-
-/* ── Provider card ──────────────────────────────────────────────────────── */
+const labelCls = 'font-game text-[10px] text-white/65 block mb-1.5 font-semibold tracking-[1.5px] uppercase'
 
 function ProviderCard({
   info, cfg, expanded, onToggle, onSaved, onDeleted,
@@ -87,8 +77,6 @@ function ProviderCard({
 }) {
   const [s, setS] = useState<CardState>(() => emptyCardState(info, cfg))
 
-  // Re-seed the form when the panel opens (adjust-state-during-render pattern —
-  // React's sanctioned alternative to a setState-in-effect).
   const [wasExpanded, setWasExpanded] = useState(expanded)
   if (expanded !== wasExpanded) {
     setWasExpanded(expanded)
@@ -113,7 +101,6 @@ function ProviderCard({
       method: 'PUT',
       body: JSON.stringify({
         provider: info.id,
-        // Keep the route set in the lobby: dropping it would send an OpenRouter key elsewhere
         via: cfg?.via,
         apiKey: s.apiKey.trim() || undefined,
         model: cfg?.via === 'openrouter' ? info.models.find(m => m.id === model)?.orId ?? model : model,
@@ -154,33 +141,28 @@ function ProviderCard({
 
   return (
     <div className={`panel-glass rounded-xl overflow-hidden transition-all duration-300 ${expanded ? 'ring-1 ring-[#FFD700]/25' : ''}`}>
-      {/* Header row */}
       <button
         onClick={onToggle}
         className="w-full flex items-center gap-3.5 px-4 py-3.5 text-left hover:bg-white/[0.02] transition-colors"
       >
-        {/* Logo */}
         <div
           className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border border-white/10"
           style={{ background: `${info.accent}14`, color: info.accent }}
         >
           <ModelLogo id={info.id} className="w-5 h-5" />
-          {['mistral', 'openrouter', 'ollama', 'custom'].includes(info.id) && (
+          {!hasLogo(info.id) && (
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               {info.id === 'ollama'
                 ? <><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 10h.01M15 10h.01M9 15c1 1 5 1 6 0"/></>
-                : info.id === 'custom'
-                ? <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></>
                 : <><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></>}
             </svg>
           )}
         </div>
 
-        {/* Name + status */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-game text-[14px] font-bold text-white/90">{displayLabel}</span>
-            <span className="font-game text-[10px] text-white/30">{info.company}</span>
+            <span className="font-game text-[10px] text-white/65">{info.company}</span>
             {info.playable && (
               <span className="font-pixel text-[5px] text-[#FFD700]/60 border border-[#FFD700]/20 rounded px-1.5 py-0.5 tracking-wider">TABLE</span>
             )}
@@ -188,9 +170,8 @@ function ProviderCard({
           <div className="mt-1"><StatusChip cfg={cfg} /></div>
         </div>
 
-        {/* Model + chevron */}
         <div className="flex items-center gap-3 shrink-0">
-          {cfg && <span className="hidden sm:block font-game text-[11px] text-white/35 max-w-[160px] truncate">{cfg.model}</span>}
+          {cfg && <span className="hidden sm:block font-game text-[11px] text-white/65 max-w-[160px] truncate">{cfg.model}</span>}
           <motion.svg
             animate={{ rotate: expanded ? 180 : 0 }}
             width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
@@ -200,7 +181,6 @@ function ProviderCard({
         </div>
       </button>
 
-      {/* Expanded settings */}
       <AnimatePresence initial={false}>
         {expanded && (
           <motion.div
@@ -212,10 +192,9 @@ function ProviderCard({
           >
             <div className="px-4 pb-4 pt-1 space-y-4 border-t border-white/[0.05]">
 
-              {/* Custom provider name */}
               {info.isCustom && (
                 <div className="pt-3">
-                  <label className={labelCls}>Provider name <span className="text-white/20 normal-case">(optional)</span></label>
+                  <label className={labelCls}>Provider name <span className="text-white/65 normal-case">(optional)</span></label>
                   <input
                     type="text" value={s.customName} maxLength={40}
                     onChange={e => patch({ customName: e.target.value })}
@@ -224,12 +203,11 @@ function ProviderCard({
                 </div>
               )}
 
-              {/* API key */}
               <div className={info.isCustom ? '' : 'pt-3'}>
                 <label className={labelCls}>
                   API key
-                  {cfg && <span className="text-white/20 normal-case"> — saved ••••{cfg.keyLast4}; enter a new key to replace</span>}
-                  {!info.requiresKey && <span className="text-white/20 normal-case"> (optional for local)</span>}
+                  {cfg && <span className="text-white/65 normal-case"> — saved ••••{cfg.keyLast4}; enter a new key to replace</span>}
+                  {!info.requiresKey && <span className="text-white/65 normal-case"> (optional for local)</span>}
                 </label>
                 <input
                   type="password" value={s.apiKey}
@@ -250,7 +228,6 @@ function ProviderCard({
                 )}
               </div>
 
-              {/* Base URL */}
               {info.allowsBaseUrl && (
                 <div>
                   <label className={labelCls}>Base URL {info.id === 'custom' ? '' : '(optional)'}</label>
@@ -263,7 +240,6 @@ function ProviderCard({
                 </div>
               )}
 
-              {/* Model */}
               <div>
                 <label className={labelCls}>Model</label>
                 {info.models.length > 0 && !s.useCustomModel ? (
@@ -279,12 +255,12 @@ function ProviderCard({
                               : 'panel-inset hover:border-white/20'}`}
                         >
                           <span className={`font-game text-[12.5px] font-semibold block ${s.model === m.id ? 'text-[#FFD700]' : 'text-white/75'}`}>{m.label}</span>
-                          <span className="font-game text-[10.5px] text-white/35">{m.description}</span>
+                          <span className="font-game text-[10.5px] text-white/65">{m.description}</span>
                         </button>
                       ))}
                     </div>
                     <button onClick={() => patch({ useCustomModel: true })}
-                            className="font-game text-[10.5px] text-white/30 hover:text-white/55 transition-colors underline underline-offset-2">
+                            className="font-game text-[10.5px] text-white/65 hover:text-white/55 transition-colors underline underline-offset-2">
                       Use a custom model id instead
                     </button>
                   </div>
@@ -298,7 +274,7 @@ function ProviderCard({
                     />
                     {info.models.length > 0 && (
                       <button onClick={() => patch({ useCustomModel: false })}
-                              className="font-game text-[10.5px] text-white/30 hover:text-white/55 transition-colors underline underline-offset-2">
+                              className="font-game text-[10.5px] text-white/65 hover:text-white/55 transition-colors underline underline-offset-2">
                         Back to suggested models
                       </button>
                     )}
@@ -306,7 +282,6 @@ function ProviderCard({
                 )}
               </div>
 
-              {/* Feedback */}
               <AnimatePresence>
                 {(s.error || s.success) && (
                   <motion.div
@@ -319,7 +294,6 @@ function ProviderCard({
                 )}
               </AnimatePresence>
 
-              {/* Actions */}
               <div className="flex items-center gap-2.5 flex-wrap">
                 <button
                   onClick={handleSave}
@@ -370,8 +344,6 @@ function ProviderCard({
   )
 }
 
-/* ── Page ───────────────────────────────────────────────────────────────── */
-
 export default function AiSettingsPage() {
   const { status } = useSession()
   const router = useRouter()
@@ -414,7 +386,6 @@ export default function AiSettingsPage() {
       <div className="relative z-10 min-h-screen py-2.5 sm:py-6">
         <div className="max-w-3xl mx-auto px-2.5 sm:px-6">
 
-          {/* Top bar — same chrome as profile */}
           <div className="relative mb-3 sm:mb-6 overflow-hidden rounded-lg sm:rounded-xl border border-[#FFD700]/20 sm:border-2 shadow-[0_4px_24px_rgba(0,0,0,0.5)]">
             <img src="/images/topbar-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
             <div className="absolute inset-0 bg-black/40" />
@@ -435,7 +406,6 @@ export default function AiSettingsPage() {
             </div>
           </div>
 
-          {/* Intro card */}
           <div className="panel-glass rounded-xl p-4 sm:p-5 mb-3 sm:mb-5 animate-fade-up">
             <div className="flex items-start gap-3.5">
               <div className="w-9 h-9 rounded-lg bg-[#FFD700]/10 border border-[#FFD700]/25 flex items-center justify-center shrink-0">
@@ -443,7 +413,7 @@ export default function AiSettingsPage() {
               </div>
               <div>
                 <h2 className="font-game text-[14px] font-bold text-white/90">Bring your own keys</h2>
-                <p className="font-game text-[12px] text-white/40 leading-relaxed mt-1">
+                <p className="font-game text-[12px] text-white/65 leading-relaxed mt-1">
                   Connect your own AI accounts and games run on your keys and your chosen models.
                   Keys are encrypted with AES-256 before they touch the database, never leave the
                   server, and never appear in this page again after saving.
@@ -453,7 +423,6 @@ export default function AiSettingsPage() {
             </div>
           </div>
 
-          {/* Provider cards */}
           {loading ? (
             <div className="flex items-center justify-center py-16">
               <div className="w-10 h-10 border-[3px] border-[#FFD700] border-t-transparent rounded-full animate-spin" />
@@ -474,7 +443,7 @@ export default function AiSettingsPage() {
             </div>
           )}
 
-          <p className="font-game text-[10.5px] text-white/20 text-center mt-5 mb-2 px-4">
+          <p className="font-game text-[10.5px] text-white/65 text-center mt-5 mb-2 px-4">
             Providers tagged <span className="font-pixel text-[5px] text-[#FFD700]/50 border border-[#FFD700]/15 rounded px-1 py-0.5 mx-0.5 tracking-wider">TABLE</span>
             play at the poker table today. Others are stored, validated, and ready as new seats open up.
           </p>

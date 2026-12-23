@@ -1,8 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-
-// ─── Background music singleton ──────────────────────────────────────────────
+import { useCallback, useEffect, useState } from 'react'
+import { useStoredFlag } from './useStoredFlag'
 
 let bgMusic: HTMLAudioElement | null = null
 
@@ -14,8 +13,6 @@ function getBgMusic(): HTMLAudioElement {
   }
   return bgMusic
 }
-
-// ─── Sound effects ───────────────────────────────────────────────────────────
 
 const sfxCache = new Map<string, HTMLAudioElement>()
 
@@ -29,20 +26,16 @@ function getSfx(path: string): HTMLAudioElement {
   return audio
 }
 
-// ─── Hook ────────────────────────────────────────────────────────────────────
-
 export function useAudio() {
   const [musicOn, setMusicOn] = useState(false)
-  const [soundOn, setSoundOn] = useState(true)
+  const [soundOn, toggleSound] = useStoredFlag('pokerllm:sound', true)
 
   useEffect(() => {
-    // Creating the element starts a 5 MB download, so wait until it is wanted
-    if (musicOn) getBgMusic().play().catch(() => {})
-    else bgMusic?.pause()
+    if (musicOn) getBgMusic().play().catch(() => setMusicOn(false))
+    return () => bgMusic?.pause()
   }, [musicOn])
 
   const toggleMusic = useCallback(() => setMusicOn(v => !v), [])
-  const toggleSound = useCallback(() => setSoundOn(v => !v), [])
 
   const playSound = useCallback((name: 'card-shuffle' | 'chip-toss' | 'win-coins') => {
     if (!soundOn) return

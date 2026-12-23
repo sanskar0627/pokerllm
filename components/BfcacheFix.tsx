@@ -2,10 +2,6 @@
 
 import { useEffect } from 'react'
 
-/**
- * Handles bfcache restoration (back/forward cache).
- * If the browser restores the page from bfcache, reload to get fresh state.
- */
 export function BfcacheFix() {
   useEffect(() => {
     function handlePageShow(e: PageTransitionEvent) {

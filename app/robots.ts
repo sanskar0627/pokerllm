@@ -6,7 +6,6 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: '*',
         allow: '/',
-        // Private / session-only surfaces — no value in the index
         disallow: ['/api/', '/game/', '/settings/', '/profile', '/verify'],
       },
     ],

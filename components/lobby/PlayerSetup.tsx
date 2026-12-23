@@ -33,32 +33,32 @@ export function PlayerSetup({
 
   return (
     <div className="space-y-5">
-      {/* Stack + Blind presets */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <label className="font-pixel text-[10px] text-[#FFD700] uppercase tracking-[2px]">
+          <h3 className="font-pixel text-[10px] text-[#FFD700] uppercase tracking-[2px]">
             Chips & Blinds
-          </label>
-          <span className="font-pixel text-[8px] text-white/40">
+          </h3>
+          <span className="font-game font-semibold text-[12px] text-white/75 text-right">
             {startingStack.toLocaleString()} &middot; {smallBlind}/{bigBlind} &middot;{' '}
             <span className="text-[#FFD700]">{Math.floor(startingStack / bigBlind)} BB</span>
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {BLIND_PRESETS.map(preset => {
             const isActive = activePreset?.label === preset.label
             return (
               <button
                 key={preset.label}
+                type="button"
+                aria-pressed={isActive}
                 onClick={() => onStackChange(preset.stack, preset.sb, preset.bb)}
-                className={`relative flex flex-col items-center gap-1.5 px-4 py-3.5 rounded-xl border transition-all duration-200 overflow-hidden active:scale-[0.98]
+                className={`relative last:col-span-2 sm:last:col-span-1 flex flex-col items-center gap-1.5 px-2 py-3 rounded-xl border transition-all duration-200 overflow-hidden active:scale-[0.98]
                   ${isActive
                     ? 'bg-[#FFD700]/10 border-[#FFD700]/70 text-white shadow-[0_0_20px_rgba(255,215,0,0.18),inset_0_1px_0_rgba(255,255,255,0.06)]'
-                    : 'panel-inset text-white/40 hover:border-[#FFD700]/35 hover:text-white/60 hover:-translate-y-px'
+                    : 'panel-inset text-white/80 hover:border-[#FFD700]/35 hover:text-white hover:-translate-y-px'
                   }`}
               >
-                {/* Shimmer on active */}
                 {isActive && (
                   <div className="absolute inset-0 animate-shimmer pointer-events-none">
                     <div className="w-[200px] h-full bg-gradient-to-r from-transparent via-[#FFD700]/15 to-transparent" />
@@ -66,19 +66,19 @@ export function PlayerSetup({
                 )}
 
                 <div className="flex items-center gap-2">
-                  <span className="font-pixel text-[9px] tracking-wide font-bold">{preset.label}</span>
+                  <span className="font-pixel text-[8px] sm:text-[9px] font-bold whitespace-nowrap">{preset.label}</span>
                   {preset.tag === 'default' && (
-                    <span className="text-[6px] bg-[#FFD700]/20 text-[#FFD700] px-2 py-0.5 rounded border border-[#FFD700]/40 font-pixel">
+                    <span className="text-[10px] leading-none bg-[#FFD700]/20 text-[#FFD700] px-1.5 py-0.5 rounded border border-[#FFD700]/40 font-game font-bold">
                       REC
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-2 text-[8px] font-pixel">
+                <div className="flex flex-wrap items-center justify-center gap-x-2 text-[12px] font-game font-semibold">
                   <span className="text-[#00FFFF]">{preset.sb}/{preset.bb}</span>
-                  <span className={isActive ? 'text-white' : 'text-white/50'}>
+                  <span className={isActive ? 'text-white' : 'text-white/80'}>
                     {preset.stack.toLocaleString()}
                   </span>
-                  <span className="text-white/20">{preset.bbDepth}BB</span>
+                  <span className="text-white/60">{preset.bbDepth}BB</span>
                 </div>
               </button>
             )

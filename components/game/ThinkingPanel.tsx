@@ -2,25 +2,8 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import type { AIThinkingEntry, AIModel } from '@/types/poker'
-import { AI_META } from '@/lib/aiMeta'
+import { AI_META, aiColor } from '@/lib/aiMeta'
 import { ModelLogo } from '@/components/lobby/ModelLogo'
-
-// ─── Model name colors (matches ChatPanel convention) ───────────────────────
-
-const MODEL_COLOR: Record<string, string> = {
-  claude:   '#E8A0BF',
-  chatgpt:  '#74AA9C',
-  gemini:   '#8B9FEF',
-  grok:     '#FF6B35',
-  deepseek: '#4A90D9',
-  groq:     '#F55036',
-}
-
-function getModelColor(model: string): string {
-  return MODEL_COLOR[model] ?? '#FFD700'
-}
-
-// ─── Action formatting ──────────────────────────────────────────────────────
 
 function actionText(action: string, amount: number): { label: string; color: string } {
   switch (action) {
@@ -42,80 +25,61 @@ function phaseTag(phase: string): string {
   }
 }
 
-// ─── Props ──────────────────────────────────────────────────────────────────
-
 interface Props {
   entries:    AIThinkingEntry[]
   thinkingId: string | null
   players:    { id: string; name: string; model?: AIModel }[]
 }
 
-// ─── Component ──────────────────────────────────────────────────────────────
-
 export function ThinkingPanel({ entries, thinkingId, players }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [userScrolled, setUserScrolled] = useState(false)
-  const lastEntryCount = useRef(entries.length)
+  const lastTop = useRef(0)
 
-  // Detect if user has scrolled up manually
   const handleScroll = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    // If user scrolled more than 60px from bottom, they're browsing history
-    setUserScrolled(distanceFromBottom > 60)
+    if (distanceFromBottom <= 60) setUserScrolled(false)
+    else if (el.scrollTop < lastTop.current) setUserScrolled(true)
+    lastTop.current = el.scrollTop
   }, [])
 
-  // Auto-scroll to bottom on new entries (only if user hasn't scrolled up)
+  const newest = entries.at(-1)?.ts
   useEffect(() => {
-    if (entries.length !== lastEntryCount.current) {
-      lastEntryCount.current = entries.length
-      if (!userScrolled && scrollRef.current) {
-        scrollRef.current.scrollTop = scrollRef.current.scrollHeight
-      }
+    if (!userScrolled && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
     }
-  }, [entries.length, userScrolled])
+  }, [newest, thinkingId, userScrolled])
 
   const thinkingPlayer = thinkingId ? players.find(p => p.id === thinkingId) : null
 
-  // Keep more history available for scrolling
   const visible = entries.slice(-30)
 
   return (
-    <div className="fixed z-30 pointer-events-none top-1/2 -translate-y-1/2 right-4 sm:right-6 lg:right-8 w-[320px] sm:w-[360px]">
+    <section aria-label="What the AIs are thinking" className="h-full min-h-0 flex flex-col rounded-xl border border-white/10 bg-black/55 overflow-hidden">
+      <h2 className="shrink-0 px-3 pt-2 pb-1.5 font-pixel text-[8px] text-[#FFD700] tracking-[2px] border-b border-white/10">AI THOUGHTS</h2>
 
-      {/* ── Scrollable feed ── */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="overflow-y-auto pointer-events-auto thinking-scroll"
-        style={{
-          maxHeight: '70vh',
-          maskImage: 'linear-gradient(to bottom, transparent 0%, black 12%, black 100%)',
-          WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 12%, black 100%)',
-          overscrollBehavior: 'contain',
-        }}
+        tabIndex={0}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain thinking-scroll"
       >
-        {/* Spacer pushes content to bottom when few entries */}
-        <div style={{ minHeight: '1px' }} />
-
-        {/* Empty state */}
         {visible.length === 0 && !thinkingId && (
           <div
-            className="px-4 py-3 backdrop-blur-md rounded-lg"
-            style={{ background: 'rgba(0,0,0,0.4)' }}
+            className="px-3 py-2"
           >
-            <p className="font-game text-[11px] text-white/25 text-center">
+            <p className="font-game text-[12px] text-white/70 text-center">
               AI reasoning will appear here...
             </p>
           </div>
         )}
 
-        {/* Entries — newest at bottom, flow upward */}
         {visible.map((entry, i) => {
           const age = visible.length - i
-          const opacity = age <= 2 ? 1 : age <= 4 ? 0.7 : age <= 7 ? 0.45 : 0.25
-          const modelColor = getModelColor(entry.model)
+          const opacity = age <= 3 ? 1 : 0.75
+          const modelColor = aiColor(entry.model)
           const action = actionText(entry.action, entry.amount)
           const meta = AI_META[entry.model]
 
@@ -126,10 +90,8 @@ export function ThinkingPanel({ entries, thinkingId, players }: Props) {
               style={{ opacity }}
             >
               <div
-                className="px-4 py-3 backdrop-blur-md"
-                style={{ background: 'rgba(0,0,0,0.4)' }}
+                className="px-3 py-2"
               >
-                {/* Name row: logo + name + action + phase */}
                 <div className="flex items-center gap-2 mb-1">
                   <div
                     className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 overflow-hidden"
@@ -155,38 +117,34 @@ export function ThinkingPanel({ entries, thinkingId, players }: Props) {
                     {action.label}
                   </span>
 
-                  <span className="ml-auto font-pixel text-[5px] text-white/20 tracking-wider shrink-0">
+                  <span className="ml-auto font-game text-[10px] text-white/60 shrink-0">
                     {phaseTag(entry.phase)}
                   </span>
                 </div>
 
-                {/* Thinking text */}
-                <p className="font-game text-[12px] text-white/70 leading-relaxed pl-7 break-words">
+                <p className="font-game text-[12px] text-white/85 leading-snug pl-7 break-words">
                   {entry.thinking}
                 </p>
               </div>
 
-              {/* Thin separator */}
               {i < visible.length - 1 && (
-                <div className="h-px mx-4" style={{ background: 'rgba(255,255,255,0.04)' }} />
+                <div className="h-px mx-3" style={{ background: 'rgba(255,255,255,0.08)' }} />
               )}
             </div>
           )
         })}
 
-        {/* ── Currently thinking ── */}
         {thinkingPlayer && (
           <div className="animate-thinking-slide-up">
             <div
-              className="px-4 py-3 backdrop-blur-md"
-              style={{ background: 'rgba(0,0,0,0.4)' }}
+              className="px-3 py-2"
             >
               <div className="flex items-center gap-2">
                 <div
                   className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 overflow-hidden"
                   style={{
                     background: 'rgba(0,0,0,0.5)',
-                    boxShadow: `0 0 8px ${getModelColor(thinkingPlayer.model ?? 'claude')}30`,
+                    boxShadow: `0 0 8px ${aiColor(thinkingPlayer.model ?? 'claude')}30`,
                   }}
                 >
                   {thinkingPlayer.model && (
@@ -196,12 +154,12 @@ export function ThinkingPanel({ entries, thinkingId, players }: Props) {
 
                 <span
                   className="font-game text-[13px] font-bold shrink-0"
-                  style={{ color: getModelColor(thinkingPlayer.model ?? 'claude') }}
+                  style={{ color: aiColor(thinkingPlayer.model ?? 'claude') }}
                 >
                   {thinkingPlayer.name}
                 </span>
 
-                <span className="font-game text-[11px] text-white/30">
+                <span className="font-game text-[11px] text-white/70">
                   thinking
                 </span>
 
@@ -211,7 +169,7 @@ export function ThinkingPanel({ entries, thinkingId, players }: Props) {
                       key={j}
                       className="w-[4px] h-[4px] rounded-full"
                       style={{
-                        background: getModelColor(thinkingPlayer.model ?? 'claude'),
+                        background: aiColor(thinkingPlayer.model ?? 'claude'),
                         animation: 'bounce-dot 0.8s ease-in-out infinite',
                         animationDelay: `${j * 200}ms`,
                         opacity: 0.7,
@@ -224,7 +182,6 @@ export function ThinkingPanel({ entries, thinkingId, players }: Props) {
           </div>
         )}
 
-        {/* Scroll-to-bottom indicator when user has scrolled up */}
         {userScrolled && entries.length > 0 && (
           <div
             className="sticky bottom-1 flex justify-center pointer-events-auto py-1"
@@ -236,13 +193,13 @@ export function ThinkingPanel({ entries, thinkingId, players }: Props) {
             }}
           >
             <button
-              className="font-pixel text-[5px] text-white/40 hover:text-white/70 bg-black/50 backdrop-blur-sm rounded-full px-3 py-1 transition-colors cursor-pointer"
+              className="font-game font-bold text-[11px] text-white/90 bg-[#2d1252] border border-white/25 rounded-full px-3 py-1.5 transition-colors cursor-pointer"
             >
               NEW ENTRIES ↓
             </button>
           </div>
         )}
       </div>
-    </div>
+    </section>
   )
 }

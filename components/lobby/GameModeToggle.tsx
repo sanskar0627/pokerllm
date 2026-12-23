@@ -15,9 +15,7 @@ export function GameModeToggle({ watchOnly, onChange }: Props) {
     <div className="space-y-3">
       <p className="font-pixel text-[10px] text-[#FFD700] uppercase tracking-[2px]">Game Mode</p>
 
-      {/* Segmented control — sliding gold thumb */}
       <div className="relative flex rounded-xl p-1 panel-inset">
-        {/* Sliding thumb */}
         <div
           className="absolute top-1 bottom-1 w-[calc(50%-4px)] rounded-lg transition-transform duration-300 ease-[cubic-bezier(0.25,0.46,0.45,0.94)]"
           style={{
@@ -32,15 +30,17 @@ export function GameModeToggle({ watchOnly, onChange }: Props) {
           return (
             <button
               key={mode.label}
+              type="button"
+              aria-pressed={active}
               onClick={() => onChange(mode.watch)}
-              className="relative flex-1 flex flex-col items-center gap-0.5 px-4 py-3 rounded-lg transition-colors duration-300"
+              className="relative flex-1 flex flex-col items-center gap-0.5 px-1 sm:px-4 py-3 rounded-lg transition-colors duration-300"
             >
               <span className={`font-pixel text-[10px] sm:text-[11px] tracking-wider transition-colors duration-300
-                ${active ? 'text-[#1a0a2e] font-bold' : 'text-white/40'}`}>
+                ${active ? 'text-[#1a0a2e] font-bold' : 'text-white/75'}`}>
                 {mode.label}
               </span>
-              <span className={`font-game text-[10px] sm:text-[11px] transition-colors duration-300 hidden sm:block
-                ${active ? 'text-[#1a0a2e]/70' : 'text-white/25'}`}>
+              <span className={`font-game font-semibold text-[11px] sm:text-[12px] transition-colors duration-300
+                ${active ? 'text-[#1a0a2e]/85' : 'text-white/65'}`}>
                 {mode.sub}
               </span>
             </button>

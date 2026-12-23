@@ -31,7 +31,6 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       return (
         <div className="min-h-screen flex items-center justify-center bg-[#1a0a2e] px-4">
           <div className="max-w-md w-full rounded-2xl border border-yellow-600/30 bg-[#2a1a3e] p-8 text-center shadow-lg shadow-purple-900/20">
-            {/* Error Icon */}
             <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-red-900/30 border border-red-500/40">
               <svg
                 className="h-8 w-8 text-red-400"

@@ -5,27 +5,22 @@ import type { TurnTimerPayload } from '@/types/poker'
 
 interface Props {
   timer:       TurnTimerPayload
-  isSelf:      boolean   // true if this timer is for the local player
-  playerName?: string    // shown for AI timers
+  isSelf:      boolean
+  playerName?: string
 }
 
 export function TurnTimer({ timer, isSelf, playerName }: Props) {
   const { totalMs, phase: serverPhase } = timer
 
-  // Local countdown: the server sends the initial event, we count down locally
-  // to avoid needing per-second server ticks for AI turns.
   const startRef = useRef<number | null>(null)
   const [elapsed, setElapsed] = useState(0)
 
-  // Every timer event is a new object, so this also restarts the countdown when
-  // the same player acts twice in a row
   useEffect(() => {
     startRef.current = Date.now() - (timer.totalMs - timer.remainingMs)
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: snap the countdown to the new timer immediately
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setElapsed(timer.totalMs - timer.remainingMs)
   }, [timer])
 
-  // Tick every second for local countdown
   useEffect(() => {
     const interval = setInterval(() => {
       setElapsed(Date.now() - (startRef.current ?? Date.now()))
@@ -37,66 +32,30 @@ export function TurnTimer({ timer, isSelf, playerName }: Props) {
   const fraction = remainingMs / totalMs
   const seconds  = Math.ceil(remainingMs / 1000)
 
-  // Use server phase if available (human turns get server ticks), else compute
-  const isWarning = serverPhase === 'warning' || serverPhase === 'expired' || remainingMs <= 10_000
   const isExpired = serverPhase === 'expired' || remainingMs <= 0
 
-  // Gradient: green → yellow → red as time runs out
   const barColor = fraction > 0.5
     ? '#22C55E'
     : fraction > 0.15
       ? '#EAB308'
       : '#EF4444'
 
-  const glowColor = fraction > 0.5
-    ? 'rgba(34,197,94,0.4)'
-    : fraction > 0.15
-      ? 'rgba(234,179,8,0.4)'
-      : 'rgba(239,68,68,0.6)'
+  const urgent = isExpired || seconds <= 10
 
   return (
-    <div className="flex flex-col items-center gap-1 w-full max-w-md mx-auto">
-      {/* Label for AI timer */}
-      {!isSelf && playerName && (
-        <span className="font-pixel text-[6px] text-white/50 tracking-widest">
-          {playerName.toUpperCase()} THINKING
-        </span>
-      )}
-
-      {/* Timer bar */}
-      <div className="relative w-full h-2 bg-black/50 rounded-full overflow-hidden border border-white/10">
+    <div className="flex items-center gap-2 w-full max-w-md mx-auto h-4" role="timer" aria-label={`${isSelf ? 'Your turn' : `${playerName ?? 'AI'} is thinking`}, ${seconds} seconds left`}>
+      <span className={`shrink-0 max-w-[45%] truncate font-game font-semibold text-[11px] ${isSelf ? 'text-green-300' : 'text-white/75'}`}>
+        {isSelf ? 'Your turn' : `${playerName ?? 'AI'} is thinking`}
+      </span>
+      <div className="relative flex-1 h-2 bg-black/60 rounded-full overflow-hidden border border-white/15">
         <div
-          className="absolute inset-y-0 left-0 rounded-full transition-all duration-1000 ease-linear"
-          style={{
-            width: `${fraction * 100}%`,
-            backgroundColor: barColor,
-            boxShadow: `0 0 8px ${glowColor}`,
-          }}
+          className="absolute inset-0 origin-left rounded-full transition-transform duration-1000 ease-linear"
+          style={{ transform: `scaleX(${fraction})`, backgroundColor: barColor }}
         />
       </div>
-
-      {/* Warning countdown (last 10s) — shown for both human and AI */}
-      {isWarning && (
-        <div className="flex items-center gap-1.5">
-          <span
-            key={seconds}
-            className={`font-pixel text-[14px] tabular-nums animate-pulse
-              ${seconds <= 3 ? 'text-red-400' : seconds <= 5 ? 'text-yellow-400' : 'text-white/80'}`}
-            style={{
-              textShadow: seconds <= 3
-                ? '0 0 12px rgba(239,68,68,0.8)'
-                : seconds <= 5
-                  ? '0 0 8px rgba(234,179,8,0.6)'
-                  : 'none',
-            }}
-          >
-            {seconds}
-          </span>
-          <span className="font-pixel text-[7px] text-white/40 tracking-widest">
-            {isExpired ? 'TIME UP' : 'SECONDS LEFT'}
-          </span>
-        </div>
-      )}
+      <span className={`shrink-0 min-w-9 text-right font-pixel tabular-nums ${urgent ? 'text-[11px] text-red-300 animate-pulse' : 'text-[8px] text-white/75'}`}>
+        {isExpired ? '0s' : `${seconds}s`}
+      </span>
     </div>
   )
 }

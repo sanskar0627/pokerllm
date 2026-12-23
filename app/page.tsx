@@ -3,10 +3,9 @@
 import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import dynamic from 'next/dynamic'
 import { useSession, signOut } from 'next-auth/react'
+import { AI_META_LIST } from '@/lib/aiMeta'
 import type { LobbySetup } from '@/components/lobby/Lobby'
 
-// Split out so visitors who only see the landing screen never download the
-// lobby (socket.io, framer-motion) or open a socket the server would reject.
 const loadLobby = () => import('@/components/lobby/Lobby').then(m => m.Lobby)
 const Lobby = dynamic(loadLobby)
 
@@ -25,8 +24,6 @@ function FallingCards() {
     '/images/cards/K_spades.webp',
   ]
 
-  // Fewer cards, no blur filters — blur on animating layers is expensive to composite.
-  // Lower opacity on the "far" cards gives the same depth cue for free.
   const items = [
     { left: '2%', delay: '0s', duration: '18s', scale: 0.45, card: cards[0], opacity: 'opacity-20' },
     { left: '10%', delay: '4s', duration: '22s', scale: 0.35, card: cards[6], opacity: 'opacity-10' },
@@ -61,8 +58,6 @@ function FallingCards() {
   )
 }
 
-// Stable no-op subscription — lets useSyncExternalStore report "mounted"
-// without a setState-in-effect (server snapshot: false, client: true).
 const emptySubscribe = () => () => {}
 
 function GoldDust() {
@@ -104,14 +99,7 @@ function GoldDust() {
   )
 }
 
-const AI_NAMES = ['Claude', 'ChatGPT', 'Gemini', 'Grok', 'DeepSeek'] as const
-const AI_COLORS: Record<string, string> = {
-  Claude: '#F4B400',
-  ChatGPT: '#10A37F',
-  Gemini: '#8B6CFF',
-  Grok: '#FF6B35',
-  DeepSeek: '#00B4D8',
-}
+const ROTATING_AIS = AI_META_LIST.filter(m => m.id !== 'custom')
 
 function CyclingAIText() {
   const [index, setIndex] = useState(0)
@@ -122,19 +110,18 @@ function CyclingAIText() {
     const interval = setInterval(() => {
       setVisible(false)
       swap = setTimeout(() => {
-        setIndex((i) => (i + 1) % AI_NAMES.length)
+        setIndex((i) => (i + 1) % ROTATING_AIS.length)
         setVisible(true)
       }, 400)
     }, 2500)
     return () => { clearInterval(interval); clearTimeout(swap) }
   }, [])
 
-  const name = AI_NAMES[index]
-  const color = AI_COLORS[name]
+  const { label: name, color } = ROTATING_AIS[index]
 
   return (
     <div className="opacity-0 animate-fade-up" style={{ animationDelay: '0.45s', animationFillMode: 'forwards' }}>
-      <p className="font-game text-[13px] sm:text-[15px] text-white/40 tracking-[1px] text-center flex items-center justify-center gap-1.5">
+      <p className="font-game text-[13px] sm:text-[15px] text-white/75 tracking-[1px] text-center flex items-center justify-center gap-1.5">
         <span>Play with</span>
         <span
           className="inline-block w-[90px] sm:w-[100px] text-left font-semibold transition-all duration-300"
@@ -153,14 +140,14 @@ function CyclingAIText() {
 }
 
 export default function HomePage() {
-  const { data: session } = useSession()
+  const { data: session, status } = useSession()
 
   const [screen, setScreen] = useState<Screen>('home')
   const [transitioning, setTransitioning] = useState(false)
   const [transitionVisible, setTransitionVisible] = useState(false)
 
   const [setup, setSetup] = useState<LobbySetup>({
-    selectedAIs:   [],  // BYOK-only: seats unlock once a key is saved
+    selectedAIs:   [],
     watchOnly:     false,
     startingStack: 10_000,
     smallBlind:    100,
@@ -170,26 +157,23 @@ export default function HomePage() {
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
   useEffect(() => () => timersRef.current.forEach(clearTimeout), [])
 
-  // Signed-in visitors are about to press PLAY — fetch the lobby code early
   useEffect(() => {
-    if (session) loadLobby().catch(() => {})  // <Lobby> retries on render
+    if (session) loadLobby().catch(() => {})
   }, [session])
 
   function handlePlayClick() {
     setTransitioning(true)
     setTransitionVisible(true)
-    new Image().src = '/images/lobby-bg.webp'  // warm it behind the overlay
+    new Image().src = '/images/lobby-bg.webp'
     timersRef.current = [
       setTimeout(() => { setScreen('lobby'); setTransitionVisible(false) }, 1800),
       setTimeout(() => setTransitioning(false), 2100),
     ]
   }
 
-  // ─── Home Screen ────────────────────────────────────────────────────
   if (screen === 'home') {
     return (
       <main className="relative min-h-screen overflow-hidden flex items-center justify-center">
-        {/* Background — responsive: mobile image for small screens, desktop for wide */}
         <picture>
           <source media="(min-width: 1024px)" srcSet="/images/home-bg-desktop.webp" />
           <img
@@ -201,16 +185,16 @@ export default function HomePage() {
         </picture>
         <div className="absolute inset-0 bg-black/30" />
 
-        {/* Social links — top right */}
         <div className="absolute top-5 right-5 sm:top-6 sm:right-6 z-20 flex items-center gap-3">
           <a
             href="https://github.com/sanskar0627/pokerllm"
             target="_blank"
             rel="noopener noreferrer"
-            className="group w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/30 backdrop-blur-sm border border-white/10 hover:border-[#FFD700]/40 flex items-center justify-center transition-all duration-300 hover:bg-black/50 hover:scale-110"
+            className="group w-10 h-10 rounded-full bg-black/30 backdrop-blur-sm border border-white/10 hover:border-[#FFD700]/40 flex items-center justify-center transition-all duration-300 hover:bg-black/50 hover:scale-110"
             title="GitHub"
+            aria-label="GitHub"
           >
-            <svg className="w-[18px] h-[18px] sm:w-5 sm:h-5 text-white/50 group-hover:text-[#FFD700] transition-colors duration-300" viewBox="0 0 24 24" fill="currentColor">
+            <svg className="w-[18px] h-[18px] sm:w-5 sm:h-5 text-white/80 group-hover:text-[#FFD700] transition-colors duration-300" viewBox="0 0 24 24" fill="currentColor">
               <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/>
             </svg>
           </a>
@@ -218,34 +202,30 @@ export default function HomePage() {
             href="https://x.com/sanskar0627"
             target="_blank"
             rel="noopener noreferrer"
-            className="group w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/30 backdrop-blur-sm border border-white/10 hover:border-[#FFD700]/40 flex items-center justify-center transition-all duration-300 hover:bg-black/50 hover:scale-110"
+            className="group w-10 h-10 rounded-full bg-black/30 backdrop-blur-sm border border-white/10 hover:border-[#FFD700]/40 flex items-center justify-center transition-all duration-300 hover:bg-black/50 hover:scale-110"
             title="X (Twitter)"
+            aria-label="X (Twitter)"
           >
-            <svg className="w-[15px] h-[15px] sm:w-[17px] sm:h-[17px] text-white/50 group-hover:text-[#FFD700] transition-colors duration-300" viewBox="0 0 24 24" fill="currentColor">
+            <svg className="w-[15px] h-[15px] sm:w-[17px] sm:h-[17px] text-white/80 group-hover:text-[#FFD700] transition-colors duration-300" viewBox="0 0 24 24" fill="currentColor">
               <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
             </svg>
           </a>
         </div>
 
-        {/* Ambient effects */}
         <FallingCards />
         <GoldDust />
 
-        {/* Radial spotlight behind logo */}
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-[radial-gradient(circle,rgba(255,215,0,0.06)_0%,transparent_70%)] pointer-events-none z-[1]" />
 
         <div className="relative z-10 flex flex-col items-center justify-center gap-6 sm:gap-8 px-4">
 
-          {/* Logo area — no floating */}
           <div className="flex flex-col items-center select-none">
-            {/* Decorative line */}
             <div className="flex items-center gap-3 mb-4 mt-2 lg:mt-16 opacity-0 animate-fade-up" style={{ animationDelay: '0.05s', animationFillMode: 'forwards' }}>
               <div className="w-8 sm:w-12 h-px bg-gradient-to-r from-transparent to-[#FFD700]/60" />
-              <span className="font-game text-[9px] sm:text-[10px] tracking-[6px] text-[#FFD700]/50 uppercase">Texas Hold&apos;em</span>
+              <span className="font-game text-[10px] sm:text-[11px] tracking-[6px] text-[#FFD700]/85 uppercase">Texas Hold&apos;em</span>
               <div className="w-8 sm:w-12 h-px bg-gradient-to-l from-transparent to-[#FFD700]/60" />
             </div>
 
-            {/* Main title */}
             <h1 className="flex items-baseline justify-center gap-2 sm:gap-3 select-none">
               <span className="font-pixel text-[36px] sm:text-[52px] md:text-[60px] text-transparent bg-clip-text bg-gradient-to-b from-[#FFD700] via-[#F4B400] to-[#B8860B] tracking-[3px] sm:tracking-[5px] drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]">
                 POKER
@@ -255,16 +235,13 @@ export default function HomePage() {
               </span>
             </h1>
 
-            {/* Tagline */}
-            <p className="font-game text-[13px] sm:text-[15px] text-white/60 tracking-[1px] mt-3 opacity-0 animate-fade-up" style={{ animationDelay: '0.15s', animationFillMode: 'forwards' }}>
+            <p className="font-game text-[13px] sm:text-[15px] text-white/85 tracking-[1px] mt-3 opacity-0 animate-fade-up" style={{ animationDelay: '0.15s', animationFillMode: 'forwards' }}>
               Play. Bluff. Outsmart the machines.
             </p>
           </div>
 
-          {/* Auth-aware buttons — default to login/signup, switch to PLAY only when session confirmed */}
-          {session ? (
+          {status === 'loading' ? <div className="h-[115px]" aria-hidden /> : session ? (
             <>
-              {/* Authenticated — Play button */}
               <div className="opacity-0 animate-fade-up" style={{ animationDelay: '0.3s', animationFillMode: 'forwards' }}>
                 <button
                   onClick={handlePlayClick}
@@ -280,7 +257,6 @@ export default function HomePage() {
                 </button>
               </div>
 
-              {/* User info bar */}
               <div className="opacity-0 animate-fade-up flex items-center gap-3 z-20" style={{ animationDelay: '0.4s', animationFillMode: 'forwards' }}>
                 <a
                   href="/profile"
@@ -295,13 +271,13 @@ export default function HomePage() {
                       </span>
                     )}
                   </div>
-                  <span className="font-game text-[12px] text-white/50 group-hover:text-white/70 transition-colors">
+                  <span className="font-game text-[12px] text-white/80 group-hover:text-white transition-colors">
                     {session.user?.name || session.user?.email}
                   </span>
                 </a>
                 <button
                   onClick={() => signOut()}
-                  className="font-game text-[11px] text-white/30 hover:text-white/60 transition-colors underline underline-offset-2"
+                  className="font-game text-[12px] text-white/75 hover:text-white transition-colors py-2 underline underline-offset-2"
                 >
                   Sign out
                 </button>
@@ -309,9 +285,7 @@ export default function HomePage() {
             </>
           ) : (
             <>
-              {/* Not authenticated (or still loading) — Login/Signup buttons */}
               <div className="opacity-0 animate-fade-up flex flex-col items-center gap-4" style={{ animationDelay: '0.3s', animationFillMode: 'forwards' }}>
-                {/* LOG IN — primary gold button */}
                 <a
                   href="/login"
                   className="relative group w-[220px] sm:w-[270px] active:scale-95 hover:scale-[1.04] transition-all duration-200 block cursor-pointer z-20"
@@ -326,7 +300,6 @@ export default function HomePage() {
                   </div>
                 </a>
 
-                {/* SIGN UP — outline gold button */}
                 <a
                   href="/signup"
                   className="relative group w-[220px] sm:w-[270px] active:scale-95 hover:scale-[1.04] transition-all duration-200 block cursor-pointer z-20"
@@ -344,18 +317,15 @@ export default function HomePage() {
             </>
           )}
 
-          {/* Cycling "Play with X" */}
           <CyclingAIText />
         </div>
 
-        {/* Transition Overlay — card flash */}
         {transitioning && (
           <div
             className={`fixed inset-0 z-50 overflow-hidden transition-opacity duration-300
               ${transitionVisible ? 'opacity-100' : 'opacity-0'}`}
             style={{ background: 'radial-gradient(ellipse at center, rgba(26,10,46,0.97) 0%, rgba(8,5,16,0.99) 100%)' }}
           >
-            {/* Logo text — positioned above the cards */}
             <div
               className="absolute left-0 right-0 top-[15%] sm:top-[20%] flex flex-col items-center z-20"
               style={{ animation: 'logoFadeIn 0.6s 0.3s ease-out forwards', opacity: 0 }}
@@ -371,7 +341,6 @@ export default function HomePage() {
               </h1>
             </div>
 
-            {/* Card fan — centered in the middle of the screen */}
             <div className="absolute inset-0 flex items-center justify-center z-10" style={{ paddingTop: '6%' }}>
               <div className="relative" style={{ width: 'clamp(280px, 60vw, 560px)', height: 'clamp(120px, 25vw, 200px)' }}>
                 {[
@@ -401,7 +370,6 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Scattered background cards (ambient, subtle) */}
             <div className="absolute inset-0 z-[5] pointer-events-none">
               {[
                 { src: '/images/card-back.webp', left: '8%',  top: '30%', rot: -35, delay: '0.1s', scale: 0.5 },
@@ -429,7 +397,6 @@ export default function HomePage() {
               ))}
             </div>
 
-            {/* Gold flash overlay */}
             <div
               className="absolute inset-0 z-30"
               style={{
@@ -439,7 +406,6 @@ export default function HomePage() {
               }}
             />
 
-            {/* Gold shimmer line under title */}
             <div
               className="absolute left-1/2 -translate-x-1/2 z-20"
               style={{
@@ -457,6 +423,5 @@ export default function HomePage() {
     )
   }
 
-  // ─── Lobby Screen ───────────────────────────────────────────────────
   return <Lobby setup={setup} onSetupChange={setSetup} onBack={() => setScreen('home')} />
 }

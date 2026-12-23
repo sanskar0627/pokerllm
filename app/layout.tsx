@@ -80,7 +80,6 @@ export const metadata: Metadata = {
   },
 }
 
-// Structured data for search engines and AI answer engines
 const jsonLd = {
   '@context': 'https://schema.org',
   '@graph': [

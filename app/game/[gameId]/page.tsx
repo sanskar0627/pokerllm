@@ -5,35 +5,32 @@ import { useSession }               from 'next-auth/react'
 import Link                         from 'next/link'
 import { useSocket }                from '@/hooks/useSocket'
 import { useAudio }                 from '@/hooks/useAudio'
+import { useStoredFlag }            from '@/hooks/useStoredFlag'
 import { PokerTable }               from '@/components/game/PokerTable'
 import { ChatPanel }                from '@/components/game/ChatPanel'
 import { ThinkingPanel }            from '@/components/game/ThinkingPanel'
+import { ActionLog }                from '@/components/game/ActionLog'
+import { BarButton, InlineControls, SettingsMenu } from '@/components/game/TableControls'
 import { AssetPreloader, preloadCriticalAssets } from '@/components/game/AssetPreloader'
-import type { PlayerAction, WinnerInfo } from '@/types/poker'
+import type { AIStatusPayload, PlayerAction, WinnerInfo } from '@/types/poker'
 
 type Props = { params: Promise<{ gameId: string }> }
 
 export default function GamePage({ params }: Props) {
   const { gameId } = use(params)
   const { data: session } = useSession()
-  const { playSound } = useAudio()
+  const { playSound, soundOn, musicOn, toggleSound, toggleMusic } = useAudio()
 
   const { socket, connected, gameState, winners, thinkingId, error, nextRound, aiReflections, chatBubbles, chatLog, turnTimer, aiStatusMessages, aiThinkingLog, sendChat, leaveGame } = useSocket()
 
-  // Scene gate: the table is revealed only when BOTH the first game state AND
-  // the first-frame assets are ready — one complete frame, no piece-by-piece
-  // pop-in. Asset wait is capped (2.5s) so slow networks are never blocked.
   const [assetsReady, setAssetsReady] = useState(false)
   useEffect(() => {
     let alive = true
     preloadCriticalAssets().then(() => { if (alive) setAssetsReady(true) })
     return () => { alive = false }
   }, [])
-  // Derived, not state — the id is fully determined by the game id
   const playerId = `human_${gameId}`
-  // Removed fold-win auto-advance states
 
-  // SFX triggers
   const prevPhaseRef = useRef<string>('')
   const prevCardsCountRef = useRef<number>(0)
   const prevPotRef = useRef<number>(0)
@@ -64,38 +61,65 @@ export default function GamePage({ params }: Props) {
     prevWinnersRef.current = winners
   }, [winners, playSound])
 
-  // Join game on connect AND reconnect — connected dependency ensures
-  // socket.data gets re-set on the server after any disconnect/reconnect
   useEffect(() => {
     if (!socket || !connected) return
     socket.emit('join_game', gameId, playerId)
   }, [socket, gameId, connected, playerId])
 
-  // Redirect to home if game doesn't exist (stale URL / server restart)
   useEffect(() => {
     if (error && error.toLowerCase().includes('not found')) {
       window.location.href = '/'
     }
   }, [error])
 
-  // Hand results now require manual confirmation via ResultModal
-
   function handleAction(action: PlayerAction, amount?: number) {
     if (!socket || !playerId) return
     socket.emit('player_action', { gameId, playerId, action, amount })
   }
 
-  // Stable reference so the memoized ChatPanel doesn't re-render on every state update.
-  // Pass the display name so the optimistic local echo shows the right sender.
   const senderName = session?.user?.name ?? 'You'
   const handleSendChat = useCallback((msg: string) => sendChat(gameId, msg, senderName), [sendChat, gameId, senderName])
+
+  const watchOnly = gameState?.watchOnly ?? false
+  const [autoDeal, toggleAutoDeal] = useStoredFlag(watchOnly ? 'pokerllm:auto-deal:watch' : 'pokerllm:auto-deal:play', false)
+  const handleNextRound = useCallback(() => nextRound(gameId), [nextRound, gameId])
+
+  function handleLeave() {
+    leaveGame(gameId)
+    setTimeout(() => { window.location.href = '/' }, 150)
+  }
+
+  const [leaveArmed, setLeaveArmed] = useState(false)
+  useEffect(() => {
+    if (!leaveArmed) return
+    const t = setTimeout(() => setLeaveArmed(false), 4000)
+    return () => clearTimeout(t)
+  }, [leaveArmed])
+  const chipsInPlay = !!gameState && !watchOnly && gameState.phase !== 'ended' && !!gameState.players.find(p => p.id === playerId)?.isActive
+  const askLeave = () => { if (chipsInPlay && !leaveArmed) setLeaveArmed(true); else handleLeave() }
+
+  const [panel, setPanel] = useState<'log' | 'menu' | null>(null)
+  const togglePanel = (name: 'log' | 'menu') => setPanel(p => p === name ? null : name)
+  useEffect(() => {
+    if (!panel) return
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setPanel(null) }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [panel])
+
+  const [chatOpen, setChatOpen] = useState(false)
+  const lastChatTs = chatLog.at(-1)?.ts ?? 0
+  const [seenChatTs, setSeenChatTs] = useState(0)
+  if (chatOpen && seenChatTs !== lastChatTs) setSeenChatTs(lastChatTs)
+  const unread = chatLog.filter(e => e.ts > seenChatTs && !/^(human|spectator|local)_/.test(e.playerId)).length
+
+  const [lastError, setLastError] = useState<string | null>(null)
+  if (error && error !== lastError) setLastError(error)
 
   if (!gameState || !assetsReady) {
     return (
       <main className="relative min-h-screen overflow-hidden">
-        {/* Start warming card/button assets while we connect */}
         <AssetPreloader />
-        {/* Table room background */}
         <img
           src="/images/table-room-bg.webp"
           alt=""
@@ -103,28 +127,36 @@ export default function GamePage({ params }: Props) {
           className="absolute inset-0 w-full h-full object-cover"
         />
         <div className="absolute inset-0 bg-black/60" />
-        <div className="relative z-10 min-h-screen flex items-center justify-center">
+        <div className="relative z-10 min-h-screen flex items-center justify-center px-4">
           <div className="text-center space-y-5">
             <div className="w-14 h-14 border-4 border-[#FFD700] border-t-transparent rounded-full animate-spin mx-auto
                             shadow-[0_0_24px_rgba(255,215,0,0.4)]" />
-            <p className="font-pixel text-[9px] text-[#FFD700] tracking-[3px] animate-pulse">
+            <p role="status" className="font-pixel text-[10px] text-[#FFD700] tracking-[2px]">
               {connected ? 'LOADING TABLE...' : 'CONNECTING TO CASINO...'}
             </p>
-            {error && (
-              <div className="bg-red-500/10 border-2 border-red-500/35 rounded-xl px-5 py-3.5 max-w-sm mx-auto shadow-md">
-                <p className="font-pixel text-[8px] text-red-400 leading-relaxed uppercase">{error}</p>
-              </div>
+            {lastError && (
+              <p role="alert" className="bg-[#3a0d16] border border-red-400/50 rounded-xl px-5 py-3 max-w-sm mx-auto font-game text-[14px] text-red-100">
+                {lastError}
+              </p>
             )}
+            <Link href="/" className="inline-block rounded-lg border border-white/30 bg-black/50 px-4 py-2.5 font-game font-semibold text-[13px] text-white/90 hover:border-[#FFD700]/60">
+              Back to lobby
+            </Link>
           </div>
         </div>
       </main>
     )
   }
 
+  const settings = {
+    autoDeal, onToggleAuto: toggleAutoDeal,
+    soundOn,  onToggleSound: toggleSound,
+    musicOn,  onToggleMusic: toggleMusic,
+  }
+
   return (
-    <main className="relative min-h-screen overflow-hidden">
+    <main className="game-scene relative overflow-hidden" data-watch={watchOnly}>
       <AssetPreloader />
-      {/* Table room background */}
       <img
         src="/images/table-room-bg.webp"
         alt=""
@@ -133,149 +165,129 @@ export default function GamePage({ params }: Props) {
       />
       <div className="absolute inset-0 bg-black/35" />
 
-      {/* Result popups live in here: lift it over the chat while one is open */}
-      <div className={`relative ${winners || gameState.phase === 'ended' ? 'z-40' : 'z-10'} min-h-screen min-h-[100dvh] py-2 sm:py-6 animate-scene-in`}>
-        <div className={`max-w-7xl mx-auto px-2 sm:px-4 lg:px-8`}>
-          {/* Top bar — Golden-Flop style */}
-          <div className="relative mb-2 sm:mb-5 overflow-hidden rounded-lg sm:rounded-xl border border-[#FFD700]/20 sm:border-2 shadow-[0_4px_24px_rgba(0,0,0,0.5)]">
+      <div className={`relative ${winners || gameState.phase === 'ended' ? 'z-40' : 'z-10'} h-full flex flex-col px-2 sm:px-4 pt-1.5 sm:pt-2 animate-scene-in`}>
+        <header className="relative z-30 shrink-0 mb-1.5 sm:mb-2">
+          <div className="relative overflow-hidden rounded-lg sm:rounded-xl border border-[#FFD700]/20 shadow-[0_4px_24px_rgba(0,0,0,0.5)]">
             <img src="/images/topbar-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
             <div className="absolute inset-0 bg-black/40" />
-            <div className="relative z-10 flex items-center justify-between px-2.5 sm:px-5 py-1.5 sm:py-3">
-              {/* Left: Room ID + status */}
-              <div className="flex items-center gap-1.5 sm:gap-3">
-                <div className={`w-2 h-2 rounded-full shrink-0 ${connected ? 'bg-green-400 shadow-[0_0_8px_rgba(34,197,94,0.7)]' : 'bg-red-400 shadow-[0_0_6px_rgba(239,68,68,0.5)]'}`} />
-                <span className="font-pixel text-[5px] sm:text-[7px] text-white/40 tracking-wide">{gameId.slice(0, 6)}</span>
-              </div>
-
-              {/* Center: Title */}
-              <h1 className="font-pixel font-bold text-[9px] sm:text-[16px] text-[#FFD700] tracking-[2px] sm:tracking-[3px] drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]">
+            <div className="relative flex items-center gap-1.5 sm:gap-2 h-11 sm:h-12 px-2 sm:px-4">
+              <span
+                role="img"
+                aria-label={connected ? 'Connected' : 'Disconnected'}
+                title={connected ? `Connected to table ${gameId}` : 'Disconnected'}
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${connected ? 'bg-green-400 shadow-[0_0_8px_rgba(34,197,94,0.7)]' : 'bg-red-400 animate-pulse'}`}
+              />
+              <h1 className="mr-auto font-pixel text-[9px] sm:text-[14px] text-[#FFD700] tracking-[1px] sm:tracking-[3px] whitespace-nowrap drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]">
                 POKER LLM
               </h1>
 
-              {/* Right: Avatar + Leave */}
-              <div className="flex items-center gap-1.5 sm:gap-2">
+              <div className="hidden lg:contents">
+                <InlineControls {...settings} />
                 <Link
                   href="/profile"
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#FFD700]/10 border border-[#FFD700]/30 flex items-center justify-center shrink-0 hover:border-[#FFD700]/60 transition-colors touch-manipulation overflow-hidden"
+                  className="w-9 h-9 rounded-full bg-[#2b2107] border border-[#FFD700]/40 flex items-center justify-center shrink-0 hover:border-[#FFD700]/80 transition-colors overflow-hidden"
                   title="Profile"
+                  aria-label="Profile"
                 >
                   {session?.user?.image ? (
                     <img src={session.user.image} alt="" className="w-full h-full rounded-full object-cover" />
                   ) : (
-                    <span className="font-pixel text-[7px] sm:text-[8px] text-[#FFD700]">
+                    <span className="font-pixel text-[10px] text-[#FFD700]">
                       {(session?.user?.name ?? session?.user?.email)?.[0]?.toUpperCase() ?? '?'}
                     </span>
                   )}
                 </Link>
-                <button
-                  onClick={() => {
-                    leaveGame(gameId)
-                    // Use window.location for reliable navigation (router.push can be flaky)
-                    setTimeout(() => { window.location.href = '/' }, 150)
-                  }}
-                  className="font-pixel text-[6px] sm:text-[8px] text-white bg-[rgba(180,30,30,0.92)] border border-[#FF4444] rounded-lg px-2 sm:px-4 py-1.5 sm:py-2.5 transition-all active:scale-95 hover:brightness-110 tracking-wide shadow-[0_0_10px_rgba(255,0,0,0.2)] touch-manipulation min-h-[32px] sm:min-h-0"
-                >
-                  LEAVE
-                </button>
+              </div>
+              <div className="contents lg:hidden">
+                <BarButton icon="log" label="Action log" expanded={panel === 'log'} onClick={() => togglePanel('log')} />
+                <BarButton icon="chat" label="Chat" expanded={chatOpen} badge={unread} onClick={() => setChatOpen(v => !v)} />
+                <BarButton icon="menu" label="Settings" expanded={panel === 'menu'} onClick={() => togglePanel('menu')} />
+              </div>
+
+              <button
+                type="button"
+                onClick={askLeave}
+                title={leaveArmed ? 'Leaving now gives up your chips' : undefined}
+                className={`shrink-0 h-9 px-2.5 sm:px-4 font-game font-bold text-[12px] border rounded-lg transition active:scale-95 hover:brightness-110
+                  ${leaveArmed ? 'bg-[#FFD700] text-[#1a0a2e] border-white' : 'text-white bg-[#a81c1c] border-[#FF6B6B]'}`}
+              >
+                {leaveArmed ? 'SURE?' : 'LEAVE'}
+              </button>
+            </div>
+          </div>
+
+          {panel && (
+            <div className="lg:hidden">
+              <button type="button" aria-label="Close" tabIndex={-1} className="fixed inset-0 cursor-default" onClick={() => setPanel(null)} />
+              <div className="absolute right-0 top-full mt-1.5">
+                {panel === 'menu'
+                  ? <SettingsMenu {...settings} />
+                  : <ActionLog log={gameState.log} players={gameState.players} className="w-[min(300px,calc(100vw-16px))] max-h-[45dvh]" />}
               </div>
             </div>
-          </div>
-
-          {/* Error banner */}
-          {error && (
-            <div className="mb-4 bg-red-500/10 border-2 border-red-500/35 rounded-xl px-4 py-2.5 text-center animate-fade-up shadow-md">
-              <p className="font-pixel text-[8px] text-red-400 uppercase tracking-wide">{error}</p>
+          )}
+          {!watchOnly && (
+            <div className="hidden lg:block absolute right-0 top-full mt-2">
+              <ActionLog log={gameState.log} players={gameState.players} className="w-[250px] max-h-[calc(var(--k)*142)]" />
             </div>
           )}
+        </header>
 
-          {/* Main content: table + optional thinking panel */}
-          <div>
-            <div className="w-full">
-              <PokerTable
-                gameState={gameState}
-                playerId={playerId}
-                thinkingId={thinkingId}
-                winners={winners}
-                aiReflections={aiReflections}
-                chatBubbles={chatBubbles}
-                turnTimer={turnTimer}
-                onAction={handleAction}
-                onNextRound={() => nextRound(gameId)}
-              />
-            </div>
-
-            {/* ThinkingPanel rendered as fixed overlay below */}
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row lg:gap-3">
+          <div className={`relative min-w-0 flex flex-col ${watchOnly ? 'shrink-0 lg:shrink lg:flex-1' : 'flex-1 min-h-0'}`}>
+            <PokerTable
+              gameState={gameState}
+              playerId={playerId}
+              connected={connected}
+              thinkingId={thinkingId}
+              winners={winners}
+              aiReflections={aiReflections}
+              chatBubbles={chatBubbles}
+              turnTimer={turnTimer}
+              autoDeal={autoDeal}
+              onToggleAuto={toggleAutoDeal}
+              onAction={handleAction}
+              onNextRound={handleNextRound}
+              onLeave={handleLeave}
+            />
           </div>
 
-          {/* Fold wins now render the standard ResultModal */}
+          {watchOnly && (
+            <aside className="flex-1 min-h-0 pb-2 lg:flex-none lg:w-[300px] flex flex-col gap-2">
+              <ActionLog log={gameState.log} players={gameState.players} className="hidden lg:flex h-[150px] shrink-0" />
+              <div className="flex-1 min-h-0">
+                <ThinkingPanel entries={aiThinkingLog} thinkingId={thinkingId} players={gameState.players} />
+              </div>
+            </aside>
+          )}
         </div>
       </div>
 
-      {/* AI Status Toasts — top-right corner */}
-      {aiStatusMessages.length > 0 && (
-        <div className="fixed top-14 right-2 sm:top-16 sm:right-4 z-50 flex flex-col gap-2 max-w-[320px] sm:max-w-[380px]">
-          {aiStatusMessages.map((msg) => {
-            const isRateLimit = msg.type === 'rate_limit'
-            const isTimeout = msg.type === 'timeout'
-            const isCircuit = msg.type === 'circuit_open'
-            const borderColor = isRateLimit ? 'border-amber-500/40' : isTimeout ? 'border-orange-500/40' : isCircuit ? 'border-red-500/40' : 'border-red-500/30'
-            const iconColor = isRateLimit ? 'text-amber-400' : isTimeout ? 'text-orange-400' : 'text-red-400'
-            const bgColor = isRateLimit ? 'bg-amber-500/10' : isTimeout ? 'bg-orange-500/10' : 'bg-red-500/10'
+      <div aria-live="polite" className="fixed z-50 top-[58px] sm:top-[66px] inset-x-2 sm:left-auto sm:right-4 sm:w-[340px] flex flex-col gap-2 pointer-events-none">
+        {!connected && <Notice title="Connection lost" text={error && !error.startsWith('Connection error') ? error : 'Reconnecting. Your seat and chips are safe.'} />}
+        {error && connected && <Notice title="Not possible" text={error} />}
+        {aiStatusMessages.slice(-3).map((msg, i) => (
+          <Notice key={`${msg.ts}-${i}`} amber title={STATUS_TITLE[msg.type] ?? 'AI error'} text={msg.message} />
+        ))}
+      </div>
 
-            return (
-              <div
-                key={msg.ts}
-                className={`${bgColor} border ${borderColor} backdrop-blur-md rounded-lg px-3 py-2.5 sm:px-4 sm:py-3 shadow-[0_4px_20px_rgba(0,0,0,0.5)] animate-slide-in-right`}
-              >
-                <div className="flex items-start gap-2">
-                  {/* Icon */}
-                  <svg className={`w-4 h-4 sm:w-5 sm:h-5 ${iconColor} shrink-0 mt-0.5`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    {isRateLimit ? (
-                      <>
-                        <circle cx="12" cy="12" r="10" />
-                        <polyline points="12 6 12 12 16 14" />
-                      </>
-                    ) : isTimeout ? (
-                      <>
-                        <circle cx="12" cy="12" r="10" />
-                        <line x1="12" y1="8" x2="12" y2="12" />
-                        <line x1="12" y1="16" x2="12.01" y2="16" />
-                      </>
-                    ) : (
-                      <>
-                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                        <line x1="12" y1="9" x2="12" y2="13" />
-                        <line x1="12" y1="17" x2="12.01" y2="17" />
-                      </>
-                    )}
-                  </svg>
-                  {/* Content */}
-                  <div className="flex-1 min-w-0">
-                    <p className={`font-pixel text-[5px] sm:text-[6px] ${iconColor} tracking-[1.5px] uppercase mb-0.5`}>
-                      {isRateLimit ? 'RATE LIMIT' : isTimeout ? 'TIMEOUT' : isCircuit ? 'AI UNAVAILABLE' : 'AI ERROR'}
-                    </p>
-                    <p className="font-game text-[10px] sm:text-[11px] text-white/70 leading-tight">
-                      {msg.message}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {/* Live chat panel — bottom-left */}
-      <ChatPanel chatLog={chatLog} onSend={handleSendChat} />
-
-      {/* AI Thinking Panel — fixed overlay, right side, watch mode only */}
-      {gameState?.watchOnly && (
-        <ThinkingPanel
-          entries={aiThinkingLog}
-          thinkingId={thinkingId}
-          players={gameState.players}
-        />
-      )}
+      <ChatPanel chatLog={chatLog} open={chatOpen} onOpenChange={setChatOpen} onSend={handleSendChat} />
     </main>
+  )
+}
+
+const STATUS_TITLE: Partial<Record<AIStatusPayload['type'], string>> = {
+  rate_limit:   'Rate limit',
+  timeout:      'Timeout',
+  circuit_open: 'AI unavailable',
+}
+
+function Notice({ title, text, amber }: { title: string; text: string; amber?: boolean }) {
+  return (
+    <div className={`rounded-lg border px-3.5 py-2.5 font-game shadow-[0_4px_20px_rgba(0,0,0,0.6)] animate-fade-up
+      ${amber ? 'bg-[#33230a] border-amber-400/60' : 'bg-[#3a0d16] border-red-400/60'}`}>
+      <p className={`font-bold text-[12px] ${amber ? 'text-amber-300' : 'text-red-300'}`}>{title}</p>
+      <p className="text-[13px] leading-snug text-white/90">{text}</p>
+    </div>
   )
 }
