@@ -23,12 +23,12 @@ interface CardState {
 }
 
 function emptyCardState(info: ProviderInfo, cfg?: ProviderConfigDTO): CardState {
-  const knownModel = cfg && info.models.some(m => m.id === cfg.model)
+  const known = cfg && info.models.find(m => m.id === cfg.model || m.orId === cfg.model)
   return {
     apiKey: '',
-    model: knownModel ? cfg!.model : (info.models[0]?.id ?? ''),
-    customModel: cfg && !knownModel ? cfg.model : '',
-    useCustomModel: Boolean(cfg && !knownModel) || info.models.length === 0,
+    model: known?.id ?? cfg?.model ?? info.models[0]?.id ?? '',
+    customModel: info.models.length === 0 ? cfg?.model ?? '' : '',
+    useCustomModel: info.models.length === 0,
     baseUrl: cfg?.baseUrl ?? info.baseUrl ?? '',
     customName: cfg?.customName ?? '',
     busy: null,
@@ -245,7 +245,11 @@ function ProviderCard({
                 {info.models.length > 0 && !s.useCustomModel ? (
                   <div className="space-y-2">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {info.models.map(m => (
+                      {[
+                        ...(cfg && !info.models.some(m => m.id === cfg.model || m.orId === cfg.model)
+                          ? [{ id: cfg.model, label: cfg.model, description: 'Your saved model' }] : []),
+                        ...info.models,
+                      ].map(m => (
                         <button
                           key={m.id}
                           onClick={() => patch({ model: m.id })}
@@ -254,14 +258,14 @@ function ProviderCard({
                               ? 'border-[#FFD700]/60 bg-[#FFD700]/[0.07] shadow-[0_0_12px_rgba(255,215,0,0.1)]'
                               : 'panel-inset hover:border-white/20'}`}
                         >
-                          <span className={`font-game text-[12.5px] font-semibold block ${s.model === m.id ? 'text-[#FFD700]' : 'text-white/75'}`}>{m.label}</span>
-                          <span className="font-game text-[10.5px] text-white/65">{m.description}</span>
+                          <span className={`font-game text-[12.5px] font-semibold block truncate ${s.model === m.id ? 'text-[#FFD700]' : 'text-white/75'}`}>{m.label}</span>
+                          <span className="font-game text-[12px] text-white/65">{m.description}</span>
                         </button>
                       ))}
                     </div>
                     <button onClick={() => patch({ useCustomModel: true })}
-                            className="font-game text-[10.5px] text-white/65 hover:text-white/55 transition-colors underline underline-offset-2">
-                      Use a custom model id instead
+                            className="font-game text-[13px] text-white/75 hover:text-white transition-colors underline underline-offset-2">
+                      My model is not in this list
                     </button>
                   </div>
                 ) : (
@@ -269,13 +273,13 @@ function ProviderCard({
                     <input
                       type="text" value={s.customModel}
                       onChange={e => patch({ customModel: e.target.value })}
-                      placeholder="model-id (exactly as the provider expects)"
+                      placeholder="The exact model ID from your provider"
                       className={inputCls} spellCheck={false} autoCapitalize="off"
                     />
                     {info.models.length > 0 && (
                       <button onClick={() => patch({ useCustomModel: false })}
-                              className="font-game text-[10.5px] text-white/65 hover:text-white/55 transition-colors underline underline-offset-2">
-                        Back to suggested models
+                              className="font-game text-[13px] text-white/75 hover:text-white transition-colors underline underline-offset-2">
+                        Back to the list
                       </button>
                     )}
                   </div>

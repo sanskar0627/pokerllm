@@ -3,7 +3,7 @@
 import { memo, useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import type { AIModel } from '@/types/poker'
-import { AI_META_LIST } from '@/lib/aiMeta'
+import { AI_META, AI_META_LIST } from '@/lib/aiMeta'
 import { ModelLogo } from '@/components/lobby/ModelLogo'
 import { PROVIDERS, OPENROUTER_KEYS_URL, type ProviderId, type ProviderConfigDTO, type KeyVia } from '@/lib/aiProviders/catalog'
 
@@ -17,18 +17,36 @@ function Spinner({ dark = false }: { dark?: boolean }) {
   return <span className={`inline-block w-3.5 h-3.5 border-2 rounded-full animate-spin align-middle ${dark ? 'border-[#1a0a2e]/25 border-t-[#1a0a2e]/80' : 'border-white/20 border-t-white/70'}`} />
 }
 
+function Radio({ on }: { on: boolean }) {
+  return (
+    <span aria-hidden className={`shrink-0 grid place-items-center w-[18px] h-[18px] rounded-full border-2 transition-colors ${on ? 'border-[#FFD700]' : 'border-white/35'}`}>
+      <span className={`w-2 h-2 rounded-full bg-[#FFD700] transition-transform ${on ? 'scale-100' : 'scale-0'}`} />
+    </span>
+  )
+}
+
+function Logo({ id, active }: { id: AIModel; active: boolean }) {
+  const color = AI_META[id].color
+  return (
+    <span
+      className="relative grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl border transition-colors"
+      style={{ color, borderColor: `${color}${active ? 'aa' : '40'}`, background: `${color}1c` }}
+    >
+      <ModelLogo id={id} />
+    </span>
+  )
+}
+
+function modelName(id: AIModel, cfg?: ProviderConfigDTO): string {
+  if (!cfg?.model) return ''
+  return PROVIDERS[id as ProviderId].models.find(m => m.id === cfg.model || m.orId === cfg.model)?.label ?? cfg.model.split('/').pop()!
+}
+
 type KeyStatus = 'none' | 'unverified' | 'valid' | 'invalid'
 
 function keyStatus(cfg?: ProviderConfigDTO): KeyStatus {
   if (!cfg) return 'none'
   return cfg.status === 'valid' ? 'valid' : cfg.status === 'invalid' ? 'invalid' : 'unverified'
-}
-
-const STATUS_DOT: Record<KeyStatus, string> = {
-  none:       '',
-  unverified: 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.7)]',
-  valid:      'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]',
-  invalid:    'bg-red-400 shadow-[0_0_6px_rgba(248,113,113,0.7)]',
 }
 
 function ConfigPanel({
@@ -43,7 +61,6 @@ function ConfigPanel({
 }) {
   const info = PROVIDERS[id as ProviderId]
   const canUseOpenRouter = info.playable && !info.isCustom && info.id !== 'openrouter' && info.id !== 'ollama'
-  const knownModel = cfg && info.models.some(m => m.id === cfg.model || m.orId === cfg.model)
 
   const [via, setVia]                 = useState<KeyVia>(cfg?.via ?? 'official')
   const [slot, setSlot]               = useState(cfg?.slot ?? 0)
@@ -51,14 +68,11 @@ function ConfigPanel({
   const [showKey, setShowKey]         = useState(false)
   const [keyFocused, setKeyFocused]   = useState(false)
   const [model, setModel]             = useState(() => {
-    if (cfg) {
-      const row = info.models.find(m => m.id === cfg.model || m.orId === cfg.model)
-      if (row) return row.id
-    }
+    if (cfg) return info.models.find(m => m.id === cfg.model || m.orId === cfg.model)?.id ?? ''
     return info.models[0]?.id ?? ''
   })
-  const [customModel, setCustomModel] = useState(cfg && !knownModel ? cfg.model : '')
-  const [customRow, setCustomRow]     = useState(Boolean(cfg && !knownModel) || info.models.length === 0)
+  const [customModel, setCustomModel] = useState(info.isCustom ? cfg?.model ?? '' : '')
+  const [customRow, setCustomRow]     = useState(info.models.length === 0)
   const [baseUrl, setBaseUrl]         = useState(cfg?.baseUrl ?? info.baseUrl ?? '')
   const [customName, setCustomName]   = useState(cfg?.customName ?? '')
   const [busy, setBusy]               = useState<'save' | 'test' | 'model' | null>(null)
@@ -72,9 +86,9 @@ function ConfigPanel({
     setSeenCfgModel(cfg?.model)
     if (cfg?.model) {
       const row = info.models.find(m => m.id === cfg.model || m.orId === cfg.model)
-      setCustomRow(!row && info.models.length > 0 ? true : info.models.length === 0)
-      if (row) setModel(row.id)
-      else setCustomModel(cfg.model)
+      setCustomRow(info.models.length === 0)
+      setModel(row?.id ?? '')
+      setCustomModel(info.models.length === 0 ? cfg.model : '')
     }
   }
 
@@ -88,12 +102,14 @@ function ConfigPanel({
   function switchVia(v: KeyVia) {
     if (busy) return
     setVia(v); setMsg(null)
-    if (v === 'openrouter' && !info.models.find(m => m.id === model)?.orId) {
-      setModel(info.models.find(m => m.orId)?.id ?? '')
+    const current = info.models.find(m => m.id === model)
+    if (!current || (v === 'openrouter' && !current.orId)) {
+      setModel((v === 'openrouter' ? info.models.find(m => m.orId) : info.models[0])?.id ?? '')
     }
   }
 
-  const activeModel = customRow ? customModel.trim() : wireModelId(model)
+  const savedCustom = Boolean(cfg && !info.isCustom && !info.models.some(m => m.id === cfg.model || m.orId === cfg.model))
+  const activeModel = customRow ? customModel.trim() : model ? wireModelId(model) : cfg?.model ?? ''
 
   async function api(path: string, init: RequestInit) {
     const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init })
@@ -178,8 +194,6 @@ function ConfigPanel({
 
   const status = keyStatus(cfg)
 
-  const listStagger = { hidden: {}, show: { transition: { staggerChildren: 0.035, delayChildren: 0.08 } } }
-  const rowFade = { hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0, transition: { duration: 0.3, ease: [0.25, 0.46, 0.45, 0.94] as const } } }
 
   return (
     <div data-config-open className="relative border-t border-white/[0.06]" style={{ background: 'rgba(0,0,0,0.28)' }}>
@@ -189,27 +203,26 @@ function ConfigPanel({
 
         <div className="flex flex-col">
           <div className="flex items-center justify-between mb-3">
-            <span className="font-pixel text-[8px] text-[#FFD700]/90 uppercase tracking-[2px] flex items-center gap-1.5">
-              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              {info.isCustom ? 'Your Endpoint' : via === 'openrouter' ? 'OpenRouter Key' : `${info.label} API Key`}
-            </span>
+            <h4 className="font-game text-[14px] font-bold text-white">
+              {info.isCustom ? 'Your endpoint' : via === 'openrouter' ? 'OpenRouter key' : `${info.company} API key`}
+            </h4>
             {status === 'valid' && (
-              <span className="font-game text-[10px] font-semibold px-2 py-0.5 rounded-full border border-emerald-400/25 text-emerald-300/90 bg-emerald-500/10">
+              <span className="font-game text-[12px] font-semibold px-2.5 py-0.5 rounded-full border border-emerald-400/25 text-emerald-300/90 bg-emerald-500/10">
                 Connected ••••{cfg!.keyLast4}
               </span>
             )}
             {status === 'unverified' && (
-              <span className="font-game text-[10px] font-semibold px-2 py-0.5 rounded-full border border-amber-400/25 text-amber-300/90 bg-amber-500/10">
+              <span className="font-game text-[12px] font-semibold px-2.5 py-0.5 rounded-full border border-amber-400/25 text-amber-300/90 bg-amber-500/10">
                 Untested
               </span>
             )}
             {status === 'invalid' && (
-              <span className="font-game text-[10px] font-semibold px-2 py-0.5 rounded-full border border-red-400/25 text-red-300/90 bg-red-500/10">
+              <span className="font-game text-[12px] font-semibold px-2.5 py-0.5 rounded-full border border-red-400/25 text-red-300/90 bg-red-500/10">
                 Invalid key
               </span>
             )}
             {status === 'none' && !info.isCustom && (
-              <span className="font-game text-[10px] font-semibold px-2 py-0.5 rounded-full border border-[#FFD700]/20 text-[#FFD700]/85 bg-[#FFD700]/[0.04]">
+              <span className="font-game text-[12px] font-semibold px-2.5 py-0.5 rounded-full border border-[#FFD700]/20 text-[#FFD700]/85 bg-[#FFD700]/[0.04]">
                 Key required
               </span>
             )}
@@ -221,8 +234,8 @@ function ConfigPanel({
                 <button
                   key={v}
                   onClick={() => switchVia(v)}
-                  className={`relative px-3 py-1.5 rounded-md font-game text-[11px] font-semibold transition-all duration-200
-                    ${via === v ? 'text-[#1a0a2e]' : 'text-white/65 hover:text-white/60'}`}
+                  className={`relative px-3.5 py-1.5 rounded-md font-game text-[13px] font-semibold transition-all duration-200
+                    ${via === v ? 'text-[#1a0a2e]' : 'text-white/75 hover:text-white'}`}
                 >
                   {via === v && (
                     <motion.span
@@ -341,7 +354,7 @@ function ConfigPanel({
                 onChange={e => { setApiKey(e.target.value); setMsg(null) }}
                 onFocus={() => setKeyFocused(true)}
                 onBlur={() => setKeyFocused(false)}
-                placeholder={cfg ? `Saved ••••${cfg.keyLast4} — paste to replace` : 'Enter your API key'}
+                placeholder={cfg ? `•••• ${cfg.keyLast4} (paste a new key)` : 'Enter your API key'}
                 className={inputCls + ' pl-9 pr-9'}
               />
               {apiKey && (
@@ -363,7 +376,7 @@ function ConfigPanel({
             <div className="flex items-center gap-2">
               <button
                 onClick={saveKey}
-                disabled={busy !== null}
+                disabled={busy !== null || Boolean(cfg && !info.allowsBaseUrl && !apiKey.trim() && via === cfg.via)}
                 className="flex items-center justify-center gap-2 flex-1 py-2.5 rounded-lg font-game text-[12.5px] font-bold text-[#1a0a2e]
                            transition-all duration-150 hover:-translate-y-px active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{ background: 'linear-gradient(135deg, #FFE27A 0%, #FFD700 45%, #C49630 100%)', boxShadow: '0 3px 14px rgba(255,215,0,0.22), inset 0 1px 0 rgba(255,255,255,0.3)' }}
@@ -402,117 +415,89 @@ function ConfigPanel({
                 </svg>
               </a>
             )}
-            <p className="font-game text-[11px] text-white/65 flex items-center gap-1.5">
+            <p className="font-game text-[12.5px] text-white/65 flex items-center gap-1.5">
               <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="rgba(255,215,0,0.4)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              AES-256 encrypted · never shown again · only you can use it
+              Encrypted. Only used for your own games.
             </p>
           </div>
         </div>
 
-        <div className="sm:border-l sm:border-white/[0.06] sm:pl-6">
-          <div className="flex items-center justify-between mb-3">
-            <span className="font-pixel text-[8px] text-[#FFD700]/90 uppercase tracking-[2px]">Model</span>
-            {info.models.length > 0 && (
-              <span className="font-game text-[11px] text-white/60 tracking-wide">{rows.length} available</span>
-            )}
+        <div className="sm:border-l sm:border-white/10 sm:pl-6">
+          <div className="flex items-baseline justify-between mb-2.5">
+            <h4 className="font-game text-[14px] font-bold text-white">{info.isCustom ? 'Model ID' : 'Choose a model'}</h4>
+            {busy === 'model' && <span className="font-game text-[12px] text-white/70"><Spinner /> Saving</span>}
           </div>
-          {!cfg && (
-            <p className="font-game text-[11.5px] text-white/60 mb-2 -mt-1">Save your API key and pick a model to seat this player.</p>
-          )}
 
-          <div className="panel-inset rounded-xl overflow-hidden">
-            <motion.div
-              variants={listStagger} initial="hidden" animate="show"
-              className="max-h-[236px] overflow-y-auto thinking-scroll"
-            >
+          {info.models.length > 0 && (
+            <div role="radiogroup" aria-label={`${info.label} model`} className="max-h-[264px] overflow-y-auto thinking-scroll space-y-1.5 pr-1">
+              {savedCustom && cfg && model === '' && (
+                <div role="radio" aria-checked={!customRow} className="flex items-center gap-3 rounded-xl border border-[#FFD700]/70 bg-[#FFD700]/[0.12] px-3.5 py-2.5">
+                  <Radio on={!customRow} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-game text-[14px] font-semibold text-[#FFD700]">{cfg.model}</span>
+                    <span className="block font-game text-[12.5px] leading-snug text-white/70">Your saved model. Newer ones are below.</span>
+                  </span>
+                </div>
+              )}
               {rows.map((m, i) => {
                 const active = !customRow && model === m.id
                 return (
-                  <motion.button
+                  <button
                     key={m.id}
-                    variants={rowFade}
-                    whileTap={{ scale: 0.985 }}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
                     onClick={() => pickModel(m.id)}
-                    className={`relative w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors duration-150
-                      ${i > 0 ? 'border-t border-white/[0.05]' : ''}
-                      ${active ? '' : 'hover:bg-white/[0.03]'}`}
+                    className={`w-full flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors duration-150
+                      ${active ? 'border-[#FFD700]/70 bg-[#FFD700]/[0.12]' : 'border-white/10 bg-white/[0.03] hover:border-white/30 hover:bg-white/[0.06]'}`}
                   >
-                    {active && (
-                      <motion.span
-                        layoutId={`model-highlight-${id}`}
-                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                        className="absolute inset-0 bg-gradient-to-r from-[#FFD700]/[0.11] to-[#FFD700]/[0.04] border-l-2 border-[#FFD700] pointer-events-none"
-                      />
-                    )}
-                    <span className="relative min-w-0">
-                      <span className={`font-game text-[13px] font-semibold block truncate transition-colors duration-150 ${active ? 'text-[#FFD700]' : 'text-white/80'}`}>{m.label}</span>
-                      <span className="font-game text-[11.5px] text-white/65 block truncate">{m.description}</span>
+                    <Radio on={active} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2">
+                        <span className={`font-game text-[14px] font-semibold truncate ${active ? 'text-[#FFD700]' : 'text-white'}`}>{m.label}</span>
+                        {i === 0 && <span className="shrink-0 rounded-full bg-emerald-400/15 px-2 py-0.5 font-game text-[11px] font-semibold text-emerald-200">Suggested</span>}
+                      </span>
+                      <span className="block truncate font-game text-[12.5px] text-white/65">{m.description}</span>
                     </span>
-                    <span className="relative shrink-0 w-[15px] h-[15px]">
-                      <AnimatePresence>
-                        {active && (
-                          <motion.svg
-                            initial={{ scale: 0.3, opacity: 0, rotate: -30 }} animate={{ scale: 1, opacity: 1, rotate: 0 }} exit={{ scale: 0.3, opacity: 0 }}
-                            transition={{ type: 'spring', stiffness: 520, damping: 26 }}
-                            width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFD700" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"
-                          >
-                            <path d="M20 6 9 17l-5-5" />
-                          </motion.svg>
-                        )}
-                      </AnimatePresence>
-                    </span>
-                  </motion.button>
+                  </button>
                 )
               })}
 
-              <motion.div variants={rowFade} className={`relative ${info.models.length > 0 ? 'border-t border-white/[0.05]' : ''}`}>
-                {customRow && (
-                  <motion.span
-                    layoutId={`model-highlight-${id}`}
-                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                    className="absolute inset-0 bg-gradient-to-r from-[#FFD700]/[0.11] to-[#FFD700]/[0.04] border-l-2 border-[#FFD700] pointer-events-none"
-                  />
+            </div>
+          )}
+
+          {customRow ? (
+            <div className={`${info.models.length > 0 ? 'mt-2.5 rounded-xl border border-[#FFD700]/50 bg-[#FFD700]/[0.06] p-3' : ''}`}>
+              <label htmlFor={`model-id-${id}`} className="block mb-1.5 font-game text-[12.5px] text-white/75">
+                {info.isCustom ? 'The exact name your provider uses' : `Exact model ID from ${via === 'openrouter' ? 'OpenRouter' : info.company}. This picks a different model, it is not a nickname.`}
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id={`model-id-${id}`}
+                  type="text" value={customModel} autoFocus={info.models.length > 0} spellCheck={false} autoCapitalize="off" autoComplete="off"
+                  onChange={e => { setCustomModel(e.target.value); setMsg(null) }}
+                  onKeyDown={e => { if (e.key === 'Enter' && cfg && customModel.trim()) void saveModel(customModel.trim()) }}
+                  placeholder={via === 'openrouter' ? 'company/model-name' : 'model-name'}
+                  className={inputCls + ' min-w-0 flex-1'}
+                />
+                {cfg && customModel.trim() && customModel.trim() !== cfg.model && (
+                  <button type="button" onClick={() => saveModel(customModel.trim())} disabled={busy !== null}
+                    className="shrink-0 h-10 rounded-lg bg-[#FFD700] px-4 font-game text-[13px] font-bold text-[#1a0a2e] disabled:opacity-50">
+                    Use it
+                  </button>
                 )}
-                {customRow ? (
-                  <div className="relative flex items-center gap-2 px-3.5 py-2.5">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="rgba(255,215,0,0.5)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                    <input
-                      type="text" value={customModel} autoFocus={info.models.length > 0} spellCheck={false} autoCapitalize="off"
-                      onChange={e => { setCustomModel(e.target.value); setMsg(null) }}
-                      onKeyDown={e => { if (e.key === 'Enter' && cfg && customModel.trim()) void saveModel(customModel.trim()) }}
-                      placeholder="model-id (exact)"
-                      className="flex-1 bg-transparent font-game text-[13px] text-white/90 placeholder:text-white/50 focus:outline-none caret-[#FFD700]"
-                    />
-                    {cfg && customModel.trim() && customModel.trim() !== cfg.model && (
-                      <button
-                        onClick={() => saveModel(customModel.trim())}
-                        className="font-game text-[11.5px] text-[#FFD700] font-bold hover:text-white transition-colors shrink-0"
-                      >
-                        {busy === 'model' ? <Spinner /> : 'SAVE'}
-                      </button>
-                    )}
-                    {info.models.length > 0 && (
-                      <button onClick={() => setCustomRow(false)} className="text-white/60 hover:text-white/75 transition-colors shrink-0" aria-label="Back to list">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <motion.button
-                    whileTap={{ scale: 0.985 }}
-                    onClick={() => setCustomRow(true)}
-                    className="relative w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-white/[0.03] transition-colors duration-150"
-                  >
-                    <span>
-                      <span className="font-game text-[13px] font-semibold text-white/75 block">Custom model…</span>
-                      <span className="font-game text-[11.5px] text-white/60 block">Type any model id</span>
-                    </span>
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0"><path d="m9 18 6-6-6-6"/></svg>
-                  </motion.button>
-                )}
-              </motion.div>
-            </motion.div>
-          </div>
+              </div>
+              {info.models.length > 0 && (
+                <button type="button" onClick={() => { setCustomRow(false); setMsg(null) }} className="mt-2 font-game text-[13px] font-semibold text-white/75 hover:text-white underline underline-offset-4">
+                  Back to the list
+                </button>
+              )}
+            </div>
+          ) : (
+            <button type="button" onClick={() => setCustomRow(true)} className="mt-2.5 font-game text-[13px] font-semibold text-white/75 hover:text-[#FFD700] underline underline-offset-4">
+              My model is not in this list
+            </button>
+          )}
         </div>
       </div>
 
@@ -647,7 +632,7 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, watch
           AI Players
         </p>
         <span className={`font-game font-semibold text-[12px] ${atCapacity ? 'text-[#FFD700]' : 'text-white/75'}`}>
-          {selected.length}/{maxAIs} selected{atCapacity ? ' · TABLE FULL' : ''}
+          {atCapacity ? `Table full, ${maxAIs} of ${maxAIs}` : `${selected.length} of ${maxAIs} picked`}
         </span>
       </div>
 
@@ -666,76 +651,52 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, watch
               data-ai-card={m.id}
               layout
               transition={{ layout: { duration: 0.3, ease: [0.25, 0.46, 0.45, 0.94] } }}
-              className={`relative rounded-xl border overflow-hidden transition-colors duration-200
+              className={`relative rounded-2xl border overflow-hidden transition-colors duration-200
                 ${isOpen ? 'sm:col-span-2' : ''}
-                ${active
-                  ? 'bg-[#FFD700]/10 border-[#FFD700]/70 shadow-[0_0_20px_rgba(255,215,0,0.18),inset_0_1px_0_rgba(255,255,255,0.06)]'
-                  : 'panel-inset hover:border-[#FFD700]/35'
-                }`}
+                ${active ? 'border-[#FFD700]/75 bg-[#241a3a]' : 'border-white/12 bg-[#171028] hover:border-white/30'}`}
             >
-              <div className={`absolute left-0 top-0 bottom-0 w-1 bg-[#FFD700] transition-opacity ${active ? 'opacity-100' : 'opacity-0'}`} />
-
-              <div className="flex items-center pr-2">
-              <button
-                type="button"
-                role="checkbox"
-                aria-checked={active}
-                aria-label={`${displayName}, ${isReady(m.id) ? cfg?.model : 'needs an API key'}`}
-                onClick={() => toggle(m.id)}
-                className="flex-1 min-w-0 flex items-center gap-3 pl-4 py-3.5 text-left active:scale-[0.995] transition-transform"
-              >
-                <div className={`relative w-12 h-12 rounded-xl flex-shrink-0 flex items-center justify-center overflow-hidden transition-all duration-200 border
-                  ${active
-                    ? 'bg-black/40 border-[#FFD700]/70 shadow-[0_0_12px_rgba(255,215,0,0.25)] text-[#FFD700]'
-                    : 'bg-black/25 border-white/15 text-white/80'}`}
+              <div className="flex items-center gap-1 pr-2">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={active}
+                  aria-label={`${displayName}, ${isReady(m.id) ? modelName(m.id, cfg) : 'needs an API key'}`}
+                  onClick={() => toggle(m.id)}
+                  className="flex min-w-0 flex-1 items-center gap-3.5 py-3 pl-3 text-left"
                 >
-                  <ModelLogo id={m.id} />
-                  {status !== 'none' && (
-                    <span className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${STATUS_DOT[status]}`} />
-                  )}
-                </div>
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className={`font-pixel text-[10px] truncate ${isCustom ? '' : 'shrink-0'} ${active ? 'text-white' : 'text-white/85'}`}>
-                      {displayName}
+                  <Logo id={m.id} active={active} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-game text-[16px] font-bold leading-tight text-white">{displayName}</span>
+                    <span className={`mt-1 block truncate font-game text-[13px] leading-tight
+                      ${status === 'invalid' ? 'text-red-300' : isReady(m.id) ? 'text-white/70' : 'text-white/60'}`}>
+                      {status === 'invalid' ? 'Key was rejected' : isReady(m.id) ? modelName(m.id, cfg) : isCustom ? 'Add your endpoint' : 'Add your API key'}
                     </span>
-                    {m.company !== m.label && (
-                    <span className={`min-w-0 truncate font-game font-semibold text-[10px] px-1.5 rounded border transition-all
-                      ${active ? 'bg-[#FFD700]/20 text-[#FFD700] border-[#FFD700]/40' : 'bg-white/5 text-white/65 border-white/15'}`}>
-                      {m.company}
+                  </span>
+                  {isReady(m.id) ? (
+                    <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 transition-colors
+                      ${active ? 'border-[#FFD700] bg-[#FFD700] text-[#1a0a2e]' : 'border-white/35'}`}>
+                      {active && (
+                        <svg className="h-3.5 w-3.5" viewBox="0 0 12 12" fill="none">
+                          <path d="M2 6l3 3 5-5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      )}
                     </span>
-                    )}
-                  </div>
-                  <p className={`font-game text-[12px] mt-1.5 truncate transition-colors ${active ? 'text-white/80' : 'text-white/65'}`}>
-                    {isReady(m.id) ? (cfg?.model ?? m.tagline) : (isCustom ? 'Add your endpoint to seat this player' : 'Add your API key to play')}
-                  </p>
-                </div>
-
-                <div className={`w-5.5 h-5.5 rounded-lg border-2 flex items-center justify-center flex-shrink-0 transition-all
-                  ${active ? 'bg-[#FFD700] border-transparent shadow-[0_0_8px_rgba(255,215,0,0.45)]' : 'border-white/25 bg-transparent'}`}>
-                  {active && (
-                    <svg className="w-3.5 h-3.5 text-[#1a0a2e]" viewBox="0 0 12 12" fill="none">
-                      <path d="M2 6l3 3 5-5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                  ) : (
+                    <span className="shrink-0 rounded-full border border-[#FFD700]/40 px-3 py-1 font-game text-[12.5px] font-semibold text-[#FFD700]">{status === 'invalid' ? 'Fix key' : 'Set up'}</span>
                   )}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                aria-label={`Set up ${m.label}`}
-                aria-expanded={isOpen}
-                onClick={() => setExpanded(prev => prev === m.id ? null : m.id)}
-                className="w-10 h-10 rounded-lg flex items-center justify-center text-white/70 hover:text-[#FFD700] hover:bg-white/[0.06] transition-colors shrink-0"
-              >
-                  <motion.svg
-                    animate={{ rotate: isOpen ? 180 : 0 }}
-                    width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
-                  >
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Settings for ${displayName}`}
+                  title="Key and model"
+                  aria-expanded={isOpen}
+                  onClick={() => setExpanded(prev => prev === m.id ? null : m.id)}
+                  className="grid h-11 w-10 shrink-0 place-items-center rounded-lg text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white"
+                >
+                  <svg className={`transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="m6 9 6 6 6-6" />
-                  </motion.svg>
-              </button>
+                  </svg>
+                </button>
               </div>
 
               <AnimatePresence initial={false}>
@@ -768,7 +729,7 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, watch
           type="button"
           aria-expanded={showAll}
           onClick={() => setShowAll(v => !v)}
-          className="w-full rounded-xl panel-inset px-4 py-3 font-game text-[12px] text-white/75 hover:text-[#FFD700]/90 hover:border-[#FFD700]/35 transition-colors truncate"
+          className="w-full rounded-xl panel-inset px-4 py-3 font-game text-[14px] text-white/75 hover:text-white hover:border-white/30 transition-colors truncate"
         >
           {showAll ? 'Show fewer' : <><span className="font-semibold text-[#FFD700]/80">Show {hidden.length} more</span> · {hidden.map(m => m.label).join(', ')}</>}
         </button>
