@@ -1,8 +1,9 @@
-import { AI_MODELS, type AIGameMemory, type AIReflection, type AIThought, type GameState, type MemoryNote } from '@/types/poker'
+import { AI_MODELS, type AIChatMessage, type AIGameMemory, type AIReflection, type AIThinkingEntry, type AIThought, type GameState, type MemoryNote } from '@/types/poker'
 import { getRedis, isRedisReady, waitForRedis } from '@/lib/redis'
 
 const MEMORY_PREFIX = 'pokerllm:memory:'
 const CHAT_PREFIX   = 'pokerllm:chat:'
+const THINKING_PREFIX = 'pokerllm:thinking:'
 const MEMORY_TTL    = 60 * 60
 
 const MAX_THOUGHTS       = 60
@@ -10,7 +11,9 @@ const MAX_REFLECTIONS    = 40
 const MAX_OPPONENT_NOTES = 8
 const MAX_TABLE_NOTES    = 12
 const MAX_SELF_NOTES     = 8
-const MAX_CHAT           = 30
+const MAX_PROMPT_CHAT    = 30
+const MAX_CHAT_HISTORY   = 100
+const MAX_THINKING_LOG   = 30
 
 const STOP = new Set(['the', 'and', 'with', 'when', 'they', 'them', 'their', 'this', 'that', 'very', 'has', 'have', 'was', 'are', 'for', 'his', 'her', 'its', 'you', 'your', 'can', 'will', 'often', 'more', 'from', 'after', 'player', 'opponent', 'seem', 'tend', 'likely', 'too', 'does', 'did', 'facing', 'against', 'usually', 'always'])
 const NEGATORS = new Set(['not', 'never', 'rarely', 'dont', 'doesnt', 'wont', 'isnt', 'cant', 'stopped', 'without', 'seldom'])
@@ -103,7 +106,8 @@ export function echoesChat(note: string, lines: string[]): boolean {
 }
 
 const gameMemories = new Map<string, Map<string, AIGameMemory>>()
-const gameChatLogs = new Map<string, ChatEntry[]>()
+const gameChatLogs = new Map<string, AIChatMessage[]>()
+const gameThinkingLogs = new Map<string, AIThinkingEntry[]>()
 
 const closed = new Set<string>()
 
@@ -151,24 +155,44 @@ export function clearGameMemory(gameId: string): void {
   closed.add(gameId)
   if (closed.size > 1000) closed.delete(closed.values().next().value!)
   gameMemories.delete(gameId)
-  gameChatLogs.delete(gameId)
   const r = getRedis()
-  if (r && isRedisReady()) r.del(MEMORY_PREFIX + gameId, CHAT_PREFIX + gameId).catch(() => {})
+  if (r && isRedisReady()) r.del(MEMORY_PREFIX + gameId).catch(() => {})
 }
 
-export interface ChatEntry {
-  playerName: string
-  message:    string
+export function clearTableHistory(gameId: string): void {
+  gameChatLogs.delete(gameId)
+  gameThinkingLogs.delete(gameId)
+  const r = getRedis()
+  if (r && isRedisReady()) r.del(CHAT_PREFIX + gameId, THINKING_PREFIX + gameId).catch(() => {})
 }
 
-export function addChatMessage(gameId: string, playerName: string, message: string): void {
-  if (closed.has(gameId)) return
-  const log = [...(gameChatLogs.get(gameId) ?? []), { playerName, message }].slice(-MAX_CHAT)
+export type ChatEntry = Pick<AIChatMessage, 'playerName' | 'message'>
+
+export function addChatMessage(gameId: string, msg: AIChatMessage): void {
+  const log = [...getChatHistory(gameId), msg].slice(-MAX_CHAT_HISTORY)
   gameChatLogs.set(gameId, log)
   mirror(CHAT_PREFIX + gameId, () => log)
 }
 
-export const getChat = (gameId: string): ChatEntry[] => gameChatLogs.get(gameId) ?? []
+export const getChatHistory = (gameId: string): AIChatMessage[] => gameChatLogs.get(gameId) ?? []
+
+export const getChat = (gameId: string): ChatEntry[] => getChatHistory(gameId).slice(-MAX_PROMPT_CHAT)
+
+export function addThinkingEntry(gameId: string, entry: AIThinkingEntry): void {
+  const log = [...getThinkingLog(gameId), entry].slice(-MAX_THINKING_LOG)
+  gameThinkingLogs.set(gameId, log)
+  mirror(THINKING_PREFIX + gameId, () => log)
+}
+
+export const getThinkingLog = (gameId: string): AIThinkingEntry[] => gameThinkingLogs.get(gameId) ?? []
+
+export function reviveChat(raw: unknown): AIChatMessage[] {
+  if (!Array.isArray(raw)) return []
+  return (raw as (Partial<AIChatMessage> | null)[]).flatMap((e, i) =>
+    typeof e?.playerName === 'string' && typeof e.message === 'string'
+      ? [{ id: e.id ?? `old-${i}`, playerId: e.playerId ?? '', playerName: e.playerName, message: e.message, ts: e.ts ?? 0 }]
+      : [])
+}
 
 export function recentLinesBy(gameId: string, playerName: string, count: number): string[] {
   return getChat(gameId).filter(e => e.playerName === playerName).slice(-count).map(e => e.message)
@@ -231,7 +255,8 @@ export async function rehydrateAIMemory(): Promise<number> {
       const obj = JSON.parse(data) as Record<string, Partial<AIGameMemory>>
       gameMemories.set(id, new Map(Object.entries(obj).map(([pid, m]) => [pid, revive(m)])))
     })
-    await each(CHAT_PREFIX, (id, data) => { gameChatLogs.set(id, JSON.parse(data) as ChatEntry[]) })
+    await each(CHAT_PREFIX, (id, data) => { gameChatLogs.set(id, reviveChat(JSON.parse(data))) })
+    await each(THINKING_PREFIX, (id, data) => { gameThinkingLogs.set(id, JSON.parse(data) as AIThinkingEntry[]) })
     if (restored > 0) console.log(`[memory] Restored AI memory for ${restored} game(s) from Redis`)
     return restored
   } catch (err) {

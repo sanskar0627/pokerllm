@@ -48,6 +48,7 @@ export interface ActionLog {
   total?:   number
   phase:    GamePhase
   ts:       number
+  timedOut?: boolean
 }
 
 export interface LegalActions {
@@ -169,6 +170,24 @@ export interface CreateGameOptions {
   watchOnly:        boolean
 }
 
+export interface LiveGamePlayer {
+  id:    string
+  name:  string
+  model: AIModel
+}
+
+export interface LiveGame {
+  id:           string
+  watchOnly:    boolean
+  roundNumber:  number
+  yourChips:    number | null
+  opponents:    LiveGamePlayer[]
+  lastActionAt: number
+}
+
+export const GAME_LIMIT_ERROR = 'Too many open games. Resume one, or end one to start a new game.'
+export const NETWORK_LIMIT_ERROR = 'Too many open games on your network. End one of yours, or try again in a few minutes.'
+
 export type ClientPlayer = Omit<Player, 'cards'> & {
   cards: Card[] | '??'[]
 }
@@ -178,6 +197,7 @@ export type ClientGameState = Omit<GameState, 'deck' | 'handHistory' | 'playerSt
 }
 
 export interface AIChatMessage {
+  id:         string
   playerId:   string
   playerName: string
   message:    string
@@ -211,9 +231,11 @@ export interface ServerToClientEvents {
   game_over:       (winners: WinnerInfo[]) => void
   ai_reflections:  (payload: AIReflectionPayload) => void
   ai_chat:         (msg: AIChatMessage) => void
+  chat_history:    (messages: AIChatMessage[]) => void
   turn_timer:      (payload: TurnTimerPayload) => void
   ai_status:       (payload: AIStatusPayload) => void
   ai_thinking_log: (entry: AIThinkingEntry) => void
+  thinking_history: (entries: AIThinkingEntry[]) => void
 }
 
 export interface TurnTimerPayload {
@@ -228,8 +250,10 @@ export interface ClientToServerEvents {
   player_action: (payload: ActionPayload) => void
   create_game:   (opts: CreateGameOptions) => void
   next_round:    (gameId: string, seenAt?: number) => void
-  send_chat:     (payload: { gameId: string; message: string }) => void
+  send_chat:     (payload: { gameId: string; message: string; id?: string }) => void
   leave_game:    (gameId: string) => void
+  list_games:    (done: (games: LiveGame[]) => void) => void
+  end_game:      (gameId: string, done: (ended: boolean) => void) => void
 }
 
 export interface ActionPayload {

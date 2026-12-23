@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { io, Socket } from 'socket.io-client'
+import { nanoid } from 'nanoid'
+import { dropPending, withHistory, withMessage, type ChatLogEntry } from '@/lib/chatLog'
 import type {
   ClientGameState,
   WinnerInfo,
@@ -15,14 +17,6 @@ import type {
 } from '@/types/poker'
 
 type AppSocket = Socket<ServerToClientEvents, ClientToServerEvents>
-
-export interface ChatLogEntry {
-  playerId:   string
-  playerName: string
-  message:    string
-  ts:         number
-  pending?:   boolean
-}
 
 interface UseSocketReturn {
   socket:          AppSocket | null
@@ -41,11 +35,11 @@ interface UseSocketReturn {
   clearWinners:    () => void
   clearError:      () => void
   nextRound:       (gameId: string) => void
-  sendChat:        (gameId: string, message: string, senderName?: string) => void
+  sendChat:        (gameId: string, message: string, senderName?: string) => boolean
   leaveGame:       (gameId: string) => void
 }
 
-export function useSocket(): UseSocketReturn {
+export function useSocket({ keepErrors = false }: { keepErrors?: boolean } = {}): UseSocketReturn {
   const socketRef             = useRef<AppSocket | null>(null)
   const [connected,  setConnected]  = useState(false)
   const [gameState,  setGameState]  = useState<ClientGameState | null>(null)
@@ -100,7 +94,7 @@ export function useSocket(): UseSocketReturn {
     socket.on('game_over',    w      => setWinners(w))
     socket.on('game_error',   msg    => {
       setError(msg)
-      setTimeout(() => setError(prev => prev === msg ? null : prev), 5000)
+      if (!keepErrors) setTimeout(() => setError(prev => prev === msg ? null : prev), 5000)
     })
     socket.on('ai_reflections', (payload) => {
       setAiReflections(prev => [...prev, ...payload.reflections])
@@ -108,22 +102,7 @@ export function useSocket(): UseSocketReturn {
     socket.on('llm_thinking', id     => setThinkingId(id))
     socket.on('ai_chat', (msg: AIChatMessage) => {
       setChatBubbles(prev => ({ ...prev, [msg.playerId]: msg.message }))
-      const fromHuman = /^(human|spectator)_/.test(msg.playerId)
-      setChatLog(prev => {
-        const idx = fromHuman ? prev.findIndex(e => e.pending) : -1
-        const entry = {
-          playerId: msg.playerId,
-          playerName: msg.playerName,
-          message: msg.message,
-          ts: msg.ts,
-        }
-        if (idx !== -1) {
-          const next = [...prev]
-          next[idx] = entry
-          return next
-        }
-        return [...prev.slice(-49), entry]
-      })
+      setChatLog(prev => withMessage(prev, msg))
       if (chatTimersRef.current[msg.playerId]) {
         clearTimeout(chatTimersRef.current[msg.playerId])
       }
@@ -136,6 +115,8 @@ export function useSocket(): UseSocketReturn {
         delete chatTimersRef.current[msg.playerId]
       }, 4000)
     })
+    socket.on('chat_history', messages => setChatLog(prev => withHistory(prev, messages)))
+    socket.on('thinking_history', entries => setAiThinkingLog(entries))
     socket.on('turn_timer', (payload: TurnTimerPayload) => {
       if (payload.phase === 'expired') {
         setTurnTimer(payload)
@@ -159,7 +140,7 @@ export function useSocket(): UseSocketReturn {
       clearTimeout(retry)
       for (const timer of Object.values(chatTimersRef.current)) clearTimeout(timer)
     }
-  }, [])
+  }, [keepErrors])
 
   const clearWinners = useCallback(() => setWinners(null), [])
   const clearError   = useCallback(() => setError(null), [])
@@ -173,17 +154,20 @@ export function useSocket(): UseSocketReturn {
 
   const sendChat = useCallback((gid: string, message: string, senderName = 'You') => {
     const msg = message.trim()
-    if (!msg) return
+    if (!msg || !socketRef.current?.connected) return false
+    const id = nanoid(12)
     const entry: ChatLogEntry = {
+      id,
       playerId: 'local_pending',
       playerName: senderName,
       message: msg,
       ts: Date.now(),
       pending: true,
     }
-    setChatLog(prev => [...prev.slice(-49), entry])
-    setTimeout(() => setChatLog(prev => prev.filter(e => e !== entry)), 5000)
-    socketRef.current?.emit('send_chat', { gameId: gid, message: msg })
+    setChatLog(prev => withMessage(prev, entry))
+    setTimeout(() => setChatLog(prev => dropPending(prev, id)), 5000)
+    socketRef.current.emit('send_chat', { gameId: gid, message: msg, id })
+    return true
   }, [])
 
   const leaveGame = useCallback((gid: string) => {

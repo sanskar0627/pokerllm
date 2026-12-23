@@ -14,7 +14,7 @@ import { buildPrompt, buildReflectionPrompt, fmt, foldIsGiveaway, readSpot, safe
 import { valueOf } from '@/lib/strategy'
 import { REFLECT_SYSTEM, buildBanterSystem, buildSystemPrompt } from '@/lib/aiPersonas'
 
-export { addChatMessage, clearGameMemory, getChat, getGameMemories, rehydrateAIMemory } from '@/lib/aiMemory'
+export { addChatMessage, addThinkingEntry, clearGameMemory, clearTableHistory, getChat, getChatHistory, getGameMemories, getThinkingLog, rehydrateAIMemory } from '@/lib/aiMemory'
 
 const DECISION_BUDGET_MS = 115_000
 const REFLECT_BUDGET_MS  = 60_000

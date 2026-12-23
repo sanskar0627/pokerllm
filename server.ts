@@ -8,6 +8,7 @@ import {
   createGame,
   dealHand,
   playAction,
+  playTimeout,
   advancePhase,
   runOutBoard,
   buildClientState,
@@ -15,9 +16,10 @@ import {
   archiveHand,
   getLegalActions,
 } from '@/lib/gameEngine'
+import { liveGamesOf, gamesToRetire } from '@/lib/liveGames'
 import { determineWinners } from '@/lib/handEvaluator'
 import { pickSpeaker, wantsReply, type BanterTrigger } from '@/lib/aiTalk'
-import { getAIDecision, type AIDecisionResult, logAIConnectionStatus, reflectOnHand, shouldReflect, banter, finishGameMemory, getGameMemories, addChatMessage, getChat, rehydrateAIMemory } from '@/lib/llmOrchestrator'
+import { getAIDecision, type AIDecisionResult, logAIConnectionStatus, reflectOnHand, shouldReflect, banter, finishGameMemory, getGameMemories, addChatMessage, addThinkingEntry, clearTableHistory, getChat, getChatHistory, getThinkingLog, rehydrateAIMemory } from '@/lib/llmOrchestrator'
 import { getSocketSession } from '@/lib/socketAuth'
 import { resolveProviderRuntime } from '@/lib/aiProviders/service'
 import { cleanupUnverifiedUsers } from '@/lib/cleanup'
@@ -25,7 +27,7 @@ import { clientIpFrom, proxyIsTrusted, rateLimit } from '@/lib/rateLimit'
 import { onSessionsRevoked } from '@/lib/sessions'
 import { prisma } from '@/lib/db'
 
-import { AI_MODELS } from '@/types/poker'
+import { AI_MODELS, GAME_LIMIT_ERROR, NETWORK_LIMIT_ERROR } from '@/types/poker'
 import type {
   ServerToClientEvents,
   ClientToServerEvents,
@@ -35,6 +37,7 @@ import type {
   AIModel,
   AIReflectionPayload,
   TurnTimerPayload,
+  AIChatMessage,
   AIStatusPayload,
   AIThinkingEntry,
   PlayerAction,
@@ -53,6 +56,7 @@ const RATE_MAX_CREATES  = 3
 const RATE_MAX_EVENTS   = 200
 const MAX_GAMES_PER_USER   = 5
 const MAX_SOCKETS_PER_USER = 20
+const RETIRE_IDLE_MS       = 10 * 60 * 1000
 const MAX_EVENT_BYTES   = 16 * 1024
 
 const HUMAN_TURN_MS     = 120_000
@@ -255,11 +259,9 @@ function startTurnTimer(gameId: string, state: GameState, io: Server): void {
         playerId, totalMs: HUMAN_TURN_MS, remainingMs: 0, phase: 'expired',
       } as TurnTimerPayload)
 
-      const autoAction = getLegalActions(state, playerId).canCheck ? 'check' : 'fold'
-      console.log(`[timer] ⏰ ${state.players[state.currentTurnIdx].name} timed out — auto-${autoAction}`)
-
-      const next = applyFirstLegal(state, playerId, [[autoAction]])
-      if (next) commitState(gameId, io, next)
+      const next = playTimeout(state, playerId)
+      console.log(`[timer] ⏰ ${state.players[state.currentTurnIdx].name} timed out — auto-${next.log[state.log.length].action}`)
+      commitState(gameId, io, next)
     })
     void runAITurns(gameId, io)
   }, HUMAN_TURN_MS)
@@ -364,9 +366,9 @@ function cleanupGameIp(gameId: string): void {
   }
 }
 
-function tooManyGames(ip: string, userId: string): boolean {
-  return (gamesPerIp.get(ip)?.size ?? 0) >= MAX_GAMES_PER_IP
-    || getAllGames().filter(g => g.userId === userId && g.phase !== 'ended').length >= MAX_GAMES_PER_USER
+function gameLimitError(ip: string, userId: string): string | null {
+  if (liveGamesOf(getAllGames(), userId).length >= MAX_GAMES_PER_USER) return GAME_LIMIT_ERROR
+  return (gamesPerIp.get(ip)?.size ?? 0) >= MAX_GAMES_PER_IP ? NETWORK_LIMIT_ERROR : null
 }
 
 const aiLoops = new Map<string, { playerId: string; startedAt: number }>()
@@ -431,27 +433,21 @@ async function runAITurns(gameId: string, io: Server): Promise<void> {
 
         if (payload._thinking && state.watchOnly) {
           const played = next.log[next.log.length - 1]
-          io.to(gameId).emit('ai_thinking_log', {
+          const entry: AIThinkingEntry = {
             playerId: player.id,
             playerName: player.name,
             model: player.model!,
-            action: played.action,
+            action: played.action as PlayerAction,
             amount: played.total ?? played.amount,
             thinking: payload._thinking,
             phase: state.phase,
             ts: Date.now(),
-          } as AIThinkingEntry)
+          }
+          addThinkingEntry(gameId, entry)
+          io.to(gameId).emit('ai_thinking_log', entry)
         }
 
-        if (payload.chat) {
-          io.to(gameId).emit('ai_chat', {
-            playerId: player.id,
-            playerName: player.name,
-            message: payload.chat,
-            ts: Date.now(),
-          })
-          addChatMessage(gameId, player.name, payload.chat)
-        }
+        if (payload.chat) say(gameId, io, player, payload.chat)
 
         commitState(gameId, io, next)
         return true
@@ -477,6 +473,29 @@ function emitAITurn(
     remainingMs: Math.max(0, AI_TURN_MS - (Date.now() - loop.startedAt)),
     phase: 'running',
   } as TurnTimerPayload)
+}
+
+function say(gameId: string, io: Server, who: { id: string; name: string }, message: string, id = nanoid(10)): void {
+  const msg: AIChatMessage = { id, playerId: who.id, playerName: who.name, message, ts: Date.now() }
+  addChatMessage(gameId, msg)
+  io.to(gameId).emit('ai_chat', msg)
+}
+
+const finalReflections = new Map<string, AIReflectionPayload>()
+
+function sendTableHistory(socket: Socket, state: GameState): void {
+  const messages = getChatHistory(state.id).map(m => m.playerId ? m
+    : { ...m, playerId: state.players.find(p => p.name === m.playerName)?.id ?? `spectator_${state.id}` })
+  socket.emit('chat_history', messages)
+  if (state.watchOnly) socket.emit('thinking_history', getThinkingLog(state.id))
+  const learned = finalReflections.get(state.id)
+  if (learned && state.phase === 'ended') socket.emit('ai_reflections', learned)
+}
+
+function removeGame(gameId: string): void {
+  deleteGame(gameId)
+  clearTableHistory(gameId)
+  finalReflections.delete(gameId)
 }
 
 function commitState(gameId: string, io: Server, next: GameState): void {
@@ -554,8 +573,7 @@ async function tableTalk(gameId: string, io: Server, trigger: BanterTrigger): Pr
       const line = await banter(state, speaker, why)
       const now = getGame(gameId)
       if (!line || !now || now.phase === 'ended') return
-      io.to(gameId).emit('ai_chat', { playerId: speaker.id, playerName: speaker.name, message: line, ts: Date.now() })
-      addChatMessage(gameId, speaker.name, line)
+      say(gameId, io, speaker, line)
       if (!wantsReply(now, line, speaker)) return
       why = 'chat'
     }
@@ -611,19 +629,17 @@ function handleNextRound(gameId: string, io: Server): void {
 
   if (isDecided(state)) {
     endGame(gameId, io, state)
-    setTimeout(() => deleteGame(gameId), 5 * 60 * 1000)
+    setTimeout(() => removeGame(gameId), 5 * 60 * 1000)
     return
   }
 
-  const wasPreflopFold = state.winners.every(w => w.handName === 'Last Standing')
-                         && state.communityCards.length === 0
-  console.log(`  ✅ Round ${state.roundNumber} complete${wasPreflopFold ? ' (preflop fold)' : ''} → next round`)
+  console.log(`  ✅ Round ${state.roundNumber} complete → next round`)
 
   const next = rotateBlinds({
     ...state,
     players: state.players.map(p => ({ ...p, isActive: p.stack > 0 })),
   })
-  startRound(gameId, io, wasPreflopFold ? { ...next, roundNumber: state.roundNumber } : next)
+  startRound(gameId, io, next)
 }
 
 function isDecided(state: GameState): boolean {
@@ -665,6 +681,27 @@ function endGame(gameId: string, io: Server, last: GameState): void {
   console.log(`╚════════════════════════════════════════════╝`)
 }
 
+function closeGame(gameId: string, io: Server, why: string): boolean {
+  const state = getGame(gameId)
+  if (!state || state.phase === 'ended') return false
+  endGame(gameId, io, state)
+  io.socketsLeave(gameId)
+  setTimeout(() => removeGame(gameId), 5000)
+  console.log(`[game] ${why} — ended game ${gameId}`)
+  return true
+}
+
+async function retireIdleGames(userId: string, io: Server): Promise<void> {
+  const idleSince = Date.now() - RETIRE_IDLE_MS
+  const isIdle = (g: GameState) => g.lastActionAt < idleSince && viewerCount(g.id, io) === 0
+  for (const { id } of gamesToRetire(getAllGames(), userId, MAX_GAMES_PER_USER, isIdle)) {
+    await withGameLock(id, () => {
+      const fresh = getGame(id)
+      if (fresh && isIdle(fresh)) closeGame(id, io, 'Making room for a new table')
+    })
+  }
+}
+
 function sendReflections(gameId: string, io: Server, ended: GameState): void {
   const nameOf = (id: string) => ended.players.find(p => p.id === id)?.name
   const payload: AIReflectionPayload = { reflections: [] }
@@ -685,6 +722,7 @@ function sendReflections(gameId: string, io: Server, ended: GameState): void {
     }
   }
   if (payload.reflections.length === 0) return
+  finalReflections.set(gameId, payload)
   io.to(gameId).emit('ai_reflections', payload)
   console.log(`  💭 Sent ${payload.reflections.length} total AI reflection(s) to client (game over)`)
 }
@@ -733,7 +771,7 @@ function startGameReaper(io: Server) {
           if (!fresh || now - fresh.lastActionAt <= GAME_TTL_MS) return
 
           if (fresh.phase !== 'ended') endGame(fresh.id, io, fresh)
-          deleteGame(fresh.id)
+          removeGame(fresh.id)
           console.log(`[reaper] cleaned up stale game ${fresh.id}`)
         })
       }
@@ -846,11 +884,6 @@ app.prepare().then(async () => {
         return
       }
 
-      if (tooManyGames(clientIp, userId)) {
-        socket.emit('game_error', 'You have too many active games. Leave one first.')
-        return
-      }
-
       const validated = validateCreateOpts(opts)
       if (typeof validated === 'string') {
         socket.emit('game_error', validated)
@@ -867,8 +900,10 @@ app.prepare().then(async () => {
         }
       }
 
-      if (tooManyGames(clientIp, userId)) {
-        socket.emit('game_error', 'You have too many active games. Leave one first.')
+      await retireIdleGames(userId, io)
+      const limitError = gameLimitError(clientIp, userId)
+      if (limitError) {
+        socket.emit('game_error', limitError)
         return
       }
 
@@ -942,6 +977,7 @@ app.prepare().then(async () => {
       socket.join(gameId)
       ;(socket.data as { playerId?: string; gameId?: string }).playerId = effectivePlayerId
       ;(socket.data as { playerId?: string; gameId?: string }).gameId   = gameId
+      sendTableHistory(socket, state)
       socket.emit('game_state', buildClientState(state, effectivePlayerId))
 
       const loop  = aiLoops.get(gameId)
@@ -1042,16 +1078,18 @@ app.prepare().then(async () => {
 
       await withGameLock(gameId, () => {
         socket.leave(gameId)
-
-        const fresh = getGame(gameId)
-        if (!fresh || fresh.phase === 'ended') return
-
-        endGame(gameId, io, fresh)
-        io.socketsLeave(gameId)
-
-        setTimeout(() => deleteGame(gameId), 5000)
-        console.log(`[game] Player left — ended game ${gameId}`)
+        closeGame(gameId, io, 'Player left')
       })
+    })
+
+    socket.on('list_games', (done: unknown) => {
+      if (typeof done === 'function') done(liveGamesOf(getAllGames(), userId))
+    })
+
+    socket.on('end_game', async (rawGameId: unknown, done: unknown) => {
+      const owned = isValidGameId(rawGameId) && !!userId && getGame(rawGameId)?.userId === userId
+      const ended = owned && await withGameLock(rawGameId, () => closeGame(rawGameId, io, 'Ended from the lobby'))
+      if (typeof done === 'function') done(!!ended)
     })
 
     socket.on('send_chat', (payload: unknown) => {
@@ -1078,17 +1116,10 @@ app.prepare().then(async () => {
         ?? 'Spectator'
       const senderId = player?.id ?? `spectator_${gameId}`
 
-      const chatMsg = {
-        playerId: senderId,
-        playerName: senderName,
-        message,
-        ts: Date.now(),
-      }
-      io.to(gameId).emit('ai_chat', chatMsg)
-      if (state.phase !== 'ended') {
-        addChatMessage(gameId, senderName, message)
-        void tableTalk(gameId, io, 'chat')
-      }
+      const taken = getChatHistory(gameId).some(m => m.id === p.id)
+      const id = typeof p.id === 'string' && /^[\w-]{6,40}$/.test(p.id) && !taken ? p.id : undefined
+      say(gameId, io, { id: senderId, name: senderName }, message, id)
+      if (state.phase !== 'ended') void tableTalk(gameId, io, 'chat')
     })
 
     socket.on('disconnect', () => {

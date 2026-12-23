@@ -411,6 +411,11 @@ export function playAction(
   return nextState
 }
 
+export function playTimeout(state: GameState, playerId: string): GameState {
+  const next = playAction(state, playerId, getLegalActions(state, playerId).canCheck ? 'check' : 'fold')
+  return { ...next, log: next.log.map((e, i) => i === state.log.length ? { ...e, timedOut: true } : e) }
+}
+
 export function getNextActivePlayerIdx(state: GameState, fromIdx: number): number {
   const len = state.players.length
   for (let i = 1; i <= len; i++) {
