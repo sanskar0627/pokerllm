@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AuthButton, AuthCard, AuthError, AuthField } from '@/components/AuthCard'
+import { AuthButton, AuthError, AuthField, AuthLink, AuthShell } from '@/components/AuthShell'
 
 export default function ResetPasswordPage() {
   const [token, setToken] = useState<string | null>(null)
@@ -41,22 +41,20 @@ export default function ResetPasswordPage() {
   }
 
   if (done) {
-    return <AuthCard title="Password changed" subtitle="Every device was signed out. Log in with your new password."><></></AuthCard>
+    return <AuthShell title="Password changed" subtitle="Every device was signed out. Log in with your new password." footer={<AuthLink href="/login">Back to log in</AuthLink>}><></></AuthShell>
   }
 
   if (token === '') {
     return (
-      <AuthCard title="This link is incomplete" subtitle="Open the link from the email again, or request a new one.">
-        <p className="text-center font-game text-[13px]">
-          <a href="/forgot-password" className="text-[#FFD700] hover:text-[#FFE27A] font-semibold">Request a new link</a>
-        </p>
-      </AuthCard>
+      <AuthShell title="This link is incomplete" subtitle="Open the link from the email again, or request a new one." footer={<AuthLink href="/login">Back to log in</AuthLink>}>
+        <p className="font-game text-[15px]"><AuthLink href="/forgot-password">Request a new link</AuthLink></p>
+      </AuthShell>
     )
   }
 
   return (
-    <AuthCard title="Choose a new password" subtitle="At least 8 characters. You will be signed out on every device.">
-      <form onSubmit={handleSubmit} className="space-y-[18px]">
+    <AuthShell title="Choose a new password" subtitle="At least 8 characters. You will be signed out on every device." footer={<AuthLink href="/login">Back to log in</AuthLink>}>
+      <form onSubmit={handleSubmit} className="space-y-5">
         <AuthField
           label="New password" type="password" value={password} onChange={e => setPassword(e.target.value)}
           minLength={8} autoComplete="new-password" placeholder="Your new password"
@@ -68,6 +66,6 @@ export default function ResetPasswordPage() {
         <AuthError>{error}</AuthError>
         <AuthButton busy={busy || !token}>{busy ? 'Saving...' : 'Save new password'}</AuthButton>
       </form>
-    </AuthCard>
+    </AuthShell>
   )
 }

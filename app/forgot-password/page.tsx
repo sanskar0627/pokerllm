@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { AuthButton, AuthCard, AuthError, AuthField } from '@/components/AuthCard'
+import { AuthButton, AuthError, AuthField, AuthLink, AuthShell } from '@/components/AuthShell'
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('')
@@ -30,15 +30,15 @@ export default function ForgotPasswordPage() {
 
   if (sent) {
     return (
-      <AuthCard title="Check your email" subtitle="If that address has an account, a reset link is on its way. It expires in 15 minutes.">
-        <p className="font-game text-[12px] text-white/35 text-center">Can&apos;t find it? Check your spam folder.</p>
-      </AuthCard>
+      <AuthShell title="Check your email" subtitle="If that address has an account, a reset link is on its way. It expires in 15 minutes." footer={<AuthLink href="/login">Back to log in</AuthLink>}>
+        <p className="font-game text-[15px] text-white/70">Can&apos;t find it? Check your spam folder.</p>
+      </AuthShell>
     )
   }
 
   return (
-    <AuthCard title="Forgot your password?" subtitle="Enter your email and we'll send you a link to choose a new one.">
-      <form onSubmit={handleSubmit} className="space-y-[18px]">
+    <AuthShell title="Forgot your password?" subtitle="Enter your email and we'll send you a link to choose a new one." footer={<AuthLink href="/login">Back to log in</AuthLink>}>
+      <form onSubmit={handleSubmit} className="space-y-5">
         <AuthField
           label="Email" type="email" value={email} onChange={e => setEmail(e.target.value)}
           autoComplete="email" autoCapitalize="off" spellCheck={false} placeholder="you@example.com"
@@ -46,6 +46,6 @@ export default function ForgotPasswordPage() {
         <AuthError>{error}</AuthError>
         <AuthButton busy={busy}>{busy ? 'Sending...' : 'Send reset link'}</AuthButton>
       </form>
-    </AuthCard>
+    </AuthShell>
   )
 }
