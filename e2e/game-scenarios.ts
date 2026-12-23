@@ -241,7 +241,13 @@ const R: Scenario = {
       await sleep(300)
       c.check('browser: letters typed in chat do not play', v.myTurn() && await box.inputValue() === 'fcra')
       await page.keyboard.press('Escape')
+      const free = v.state!.currentBet === v.me!.bet
       await page.keyboard.press('f')
+      if (free) {
+        await page.getByText('Press fold again').waitFor({ timeout: 5000 })
+        c.check('browser: folding when checking is free asks first', !v.me!.folded)
+        await page.keyboard.press('f')
+      }
       const folded = await v.waitNow('the fold', 5000, s => s.players.find(p => p.id === v.playerId)!.folded).catch(() => null)
       c.check('browser: after Escape the F key folds', folded)
       await page.getByRole('button', { name: 'Expand chat' }).click()
