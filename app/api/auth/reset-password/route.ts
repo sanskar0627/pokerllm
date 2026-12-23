@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { resetPassword } from '@/lib/passwordReset'
 import { rateLimit, clientIpFrom } from '@/lib/rateLimit'
 import { passwordProblem, sameOrigin } from '@/lib/apiSecurity'
+import { report } from '@/lib/monitoring'
 
 export async function POST(req: NextRequest) {
   if (!sameOrigin(req)) return NextResponse.json({ error: 'Cross-origin request rejected' }, { status: 403 })
@@ -26,6 +27,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ message: 'Password changed. You can log in now.' })
   } catch (err) {
     console.error('Password reset failed:', (err as Error).name)
+    report('password reset', err)
     return NextResponse.json({ error: 'Something went wrong. Please request a new link and try again.' }, { status: 500 })
   }
 }

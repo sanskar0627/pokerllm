@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { cleanupUnverifiedUsers } from '@/lib/cleanup'
 import { safeEqual } from '@/lib/apiSecurity'
+import { report } from '@/lib/monitoring'
 
 const CRON_SECRET = process.env.CRON_SECRET
 
@@ -15,6 +16,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ success: true, ...result })
   } catch (error) {
     console.error('[Cron] Cleanup error:', error)
+    report('cleanup', error)
     return NextResponse.json({ error: 'Cleanup failed' }, { status: 500 })
   }
 }

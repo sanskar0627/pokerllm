@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { prisma } from '@/lib/db'
 import { rateLimit, clientIpFrom } from '@/lib/rateLimit'
 import { normalizeEmail, readVerifyWait, VERIFY_WAIT_COOKIE } from '@/lib/apiSecurity'
+import { report } from '@/lib/monitoring'
 
 export async function GET(req: NextRequest) {
   try {
@@ -30,6 +31,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ verified })
   } catch (error) {
     console.error('Check-verified error:', error)
+    report('check verified', error)
     return NextResponse.json({ verified: false }, { status: 500 })
   }
 }

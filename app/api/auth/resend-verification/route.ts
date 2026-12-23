@@ -4,6 +4,7 @@ import { nanoid } from 'nanoid'
 import { sendVerificationEmail } from '@/lib/email'
 import { rateLimit, clientIpFrom } from '@/lib/rateLimit'
 import { hashToken, noFasterThan, normalizeEmail, readPasswordProof, sameOrigin, verifyWaitCookie, VERIFY_WAIT_COOKIE } from '@/lib/apiSecurity'
+import { report } from '@/lib/monitoring'
 
 export async function POST(req: NextRequest) {
   const startedAt = Date.now()
@@ -61,6 +62,7 @@ export async function POST(req: NextRequest) {
     return respond()
   } catch (error) {
     console.error('Resend verification error:', error)
+    report('resend verification', error)
     return NextResponse.json(
       { error: 'Something went wrong. Please try again.' },
       { status: 500 }

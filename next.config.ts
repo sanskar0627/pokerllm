@@ -4,6 +4,9 @@ const scriptSrc = process.env.NODE_ENV === 'production'
   ? "script-src 'self' 'unsafe-inline'"
   : "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
 
+const sentryDsn = process.env.NEXT_PUBLIC_SENTRY_DSN
+const sentryOrigin = sentryDsn && URL.canParse(sentryDsn) ? ` ${new URL(sentryDsn).origin}` : ''
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   transpilePackages: ['@prisma/client'],
@@ -53,7 +56,7 @@ const nextConfig: NextConfig = {
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: blob: https:",
               "font-src 'self' data:",
-              "connect-src 'self' ws: wss:",
+              `connect-src 'self' ws: wss:${sentryOrigin}`,
               "object-src 'none'",
               "base-uri 'self'",
               "form-action 'self' https://accounts.google.com",

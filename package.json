@@ -23,6 +23,8 @@
     "@neondatabase/serverless": "^1.1.0",
     "@prisma/adapter-neon": "^7.8.0",
     "@prisma/client": "^7.8.0",
+    "@sentry/bun": "^11.29.0",
+    "@sentry/nextjs": "^11.29.0",
     "bcryptjs": "^3.0.3",
     "framer-motion": "^12.40.0",
     "ioredis": "^5.11.1",

@@ -1,5 +1,6 @@
 import type { GameState } from '@/types/poker'
 import { getRedis, isRedisReady, waitForRedis } from '@/lib/redis'
+import { report } from '@/lib/monitoring'
 
 const games = new Map<string, GameState>()
 
@@ -13,6 +14,7 @@ async function persistToRedis(gameId: string, state: GameState): Promise<void> {
     await r.setex(`${GAME_PREFIX}${gameId}`, GAME_TTL, JSON.stringify(state))
   } catch (err) {
     console.error(`[store] Redis persist failed for ${gameId}:`, (err as Error).message)
+    report('redis', err)
   }
 }
 
@@ -110,6 +112,7 @@ export async function rehydrateFromRedis(): Promise<number> {
     return restored
   } catch (err) {
     console.error('[store] Rehydration failed:', (err as Error).message)
+    report('redis', err)
     return 0
   }
 }

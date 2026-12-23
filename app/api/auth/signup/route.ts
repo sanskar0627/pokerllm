@@ -5,6 +5,7 @@ import { nanoid } from 'nanoid'
 import { sendAccountExistsEmail, sendVerificationEmail } from '@/lib/email'
 import { rateLimit, clientIpFrom } from '@/lib/rateLimit'
 import { hashToken, noFasterThan, normalizeEmail, passwordProblem, passwordProof, sameOrigin, verifyWaitCookie } from '@/lib/apiSecurity'
+import { report } from '@/lib/monitoring'
 
 const TOKEN_TTL_MS = 15 * 60 * 1000
 
@@ -104,6 +105,7 @@ export async function POST(req: NextRequest) {
     return respond(token)
   } catch (error) {
     console.error('Signup error:', error)
+    report('signup', error)
     return NextResponse.json(
       { error: 'Something went wrong. Please try again.' },
       { status: 500 }
