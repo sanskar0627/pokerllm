@@ -46,7 +46,7 @@ export const ActionLog = memo(function ActionLog({ log, players, className = '' 
             <li key={`${entry.ts}-${i}`} className="flex items-baseline gap-1.5 font-game text-[12px] leading-[1.55]">
               <span className="w-8 shrink-0 text-[10px] text-white/55">{PHASE[entry.phase] ?? ''}</span>
               <span className="min-w-0 truncate font-semibold text-white/90">{names.get(entry.playerId) ?? entry.playerId}</span>
-              <span className={`shrink-0 ${action.color}`}>{action.label}</span>
+              <span className={`shrink-0 ${action.color}`}>{action.label}{entry.timedOut && ' (time)'}</span>
               {amount > 0 && <span className="ml-auto shrink-0 text-[#FFD700] font-semibold tabular-nums">{amount.toLocaleString()}</span>}
             </li>
           )

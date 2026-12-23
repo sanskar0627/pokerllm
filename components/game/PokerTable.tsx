@@ -7,9 +7,9 @@ import { CommunityCards } from './CommunityCards'
 import { PotDisplay }    from './PotDisplay'
 import { ActionButtons } from './ActionButtons'
 import { TurnTimer }     from './TurnTimer'
-import { ResultModal }   from '@/components/result/ResultModal'
+import { FoldWinBar, ResultModal } from '@/components/result/ResultModal'
 import { GameOverModal } from '@/components/result/GameOverModal'
-import { bestFive, describeHand, isSameHand, openCards } from './bestFive'
+import { bestFive, describeHand, isFoldWin, openCards, ranOutOfTime, readShowdown } from './bestFive'
 import { cardKey } from './PlayingCard'
 
 const DustParticles = memo(function DustParticles() {
@@ -72,8 +72,10 @@ export function PokerTable({ gameState, playerId, connected, thinkingId, winners
   const self = players.find(p => p.id === playerId)
   const settled = phase === 'showdown' && !!winners?.length
 
-  const caller = self?.isActive && !self.folded ? self : players[currentTurnIdx]
-  const toCall = caller && !gameState.runout ? Math.min(Math.max(0, gameState.currentBet - caller.bet), caller.stack) : 0
+  const foldWin = settled && isFoldWin(winners)
+  const betting = !gameState.runout && ['preflop', 'flop', 'turn', 'river'].includes(phase)
+  const caller = gameState.watchOnly ? players[currentTurnIdx] : self
+  const toCall = betting && caller?.isActive && !caller.folded ? Math.min(Math.max(0, gameState.currentBet - caller.bet), caller.stack) : 0
 
   const myHand = useMemo(
     () => self && !self.folded && self.isActive ? bestFive(openCards(self), communityCards) : null,
@@ -82,25 +84,34 @@ export function PokerTable({ gameState, playerId, connected, thinkingId, winners
 
   const { result, winning } = useMemo(() => {
     if (!settled || !winners) return { result: null, winning: null }
-    const names = winners.map(w => w.playerId === playerId ? 'You' : players.find(p => p.id === w.playerId)?.name ?? w.playerId)
-    const who = names.join(' & ')
-    const best = winners.map(w => bestFive(openCards(players.find(p => p.id === w.playerId)), communityCards))
-    const verb = names.length > 1 || names[0] === 'You' ? 'win' : 'wins'
-    if (winners[0].handName === 'Last Standing' || !best[0]) {
-      return { result: { who: `${who} ${verb}`, hand: 'Everyone else folded' }, winning: null }
+    const nameOf = (id: string) => id === playerId ? 'You' : players.find(p => p.id === id)?.name ?? id
+    const { wins, split } = readShowdown(winners, players, communityCards)
+    const [top] = wins
+    const verb = top.playerId === playerId ? 'win' : 'wins'
+    if (!top.best) {
+      return { result: { who: `${nameOf(top.playerId)} ${verb}`, hand: 'Everyone else folded' }, winning: null }
     }
-    const shown = best.filter(b => b !== null)
-    const tie = winners.length > 1 && shown.every(b => isSameHand(b.hand, shown[0].hand))
     return {
-      result: {
-        who: tie ? `Split pot: ${who}` : `${who} ${verb}`,
-        hand: tie || shown.length === 1 ? describeHand(shown[0].hand) : 'Main pot and side pot',
-      },
-      winning: new Set(shown.flatMap(b => b.cards.map(cardKey))),
+      result: split
+        ? { who: `Split pot: ${wins.map(w => nameOf(w.playerId)).join(' & ')}`, hand: top.hand }
+        : {
+            who: `${nameOf(top.playerId)} ${verb}`,
+            hand: [top.hand, ...wins.slice(1).map(w => `${w.pot}: ${nameOf(w.playerId)}`)].join('. '),
+          },
+      winning: new Set(wins.flatMap(w => w.best?.cards.map(cardKey) ?? [])),
     }
   }, [settled, winners, players, communityCards, playerId])
 
   const winnerIds = new Set(settled ? winners.map(w => w.playerId) : [])
+
+  const myTurn  = betting && !!self && players[currentTurnIdx]?.id === playerId
+  const late    = ranOutOfTime(self, gameState.log)
+  const selfOut = !!self && !self.isActive
+  const handKey = `${gameState.roundNumber}-${gameState.log[0]?.ts}`
+  const next = {
+    winners: winners ?? [], players, playerId, late, autoDeal, onToggleAuto,
+    fast: selfOut, watchOnly: gameState.watchOnly, canRun: connected, onNext: onNextRound,
+  }
 
   function seat(player: ClientPlayer, side: SeatSide) {
     const idx = players.indexOf(player)
@@ -155,7 +166,7 @@ export function PokerTable({ gameState, playerId, connected, thinkingId, winners
           <div className="relative col-start-2 row-start-1 flex justify-center min-w-0">
             <PotDisplay
               pot={gameState.pot}
-              toCall={phase === 'showdown' || phase === 'ended' ? 0 : toCall}
+              toCall={toCall}
               phase={phase === 'waiting' ? 'dealing' : phase}
               roundNumber={gameState.roundNumber}
               bigBlind={gameState.bigBlind}
@@ -181,27 +192,31 @@ export function PokerTable({ gameState, playerId, connected, thinkingId, winners
             />
           )}
         </div>
-        <ActionButtons
-          gameState={gameState}
-          playerId={playerId}
-          connected={connected}
-          onAction={onAction}
-          onLeave={onLeave}
-        />
+        {foldWin ? (
+          <FoldWinBar key={handKey} {...next} />
+        ) : late && betting && !myTurn ? (
+          <div className="h-12 sm:h-14 flex items-center justify-center">
+            <p role="status" className="rounded-lg border border-amber-300/50 bg-[#33230a] px-3.5 py-2 font-game font-semibold text-[14px] leading-tight text-amber-100 text-center">
+              Time ran out, so you {late}
+            </p>
+          </div>
+        ) : (
+          <ActionButtons
+            gameState={gameState}
+            playerId={playerId}
+            connected={connected}
+            onAction={onAction}
+            onLeave={onLeave}
+          />
+        )}
       </div>
 
-      {settled && (
+      {settled && !foldWin && (
         <ResultModal
-          key={`${gameState.roundNumber}-${gameState.log[0]?.ts}`}
-          winners={winners}
-          players={players}
+          key={handKey}
+          {...next}
           board={communityCards}
-          playerId={playerId}
-          delayMs={winning ? 2400 : 1000}
-          canRun={connected}
-          autoDeal={autoDeal}
-          onToggleAuto={onToggleAuto}
-          onNext={onNextRound}
+          delayMs={selfOut ? 1200 : 2400}
           onLeave={onLeave}
         />
       )}

@@ -56,7 +56,7 @@ export const PotDisplay = memo(function PotDisplay({ pot, toCall, phase, roundNu
         {result ? (
           <>
             <p className="font-pixel text-[8px] sm:text-[10px] leading-normal text-[#FFD700]">{result.who}</p>
-            <p className="font-game font-semibold text-[11px] sm:text-[13px] leading-tight text-[#7df9ff]">{result.hand}</p>
+            <p className="font-game font-semibold text-[13px] leading-tight text-balance text-[#7df9ff]">{result.hand}</p>
           </>
         ) : (
           <p className="font-pixel text-[8px] sm:text-[10px] leading-normal text-[#FFD700] tracking-[2px] whitespace-nowrap">

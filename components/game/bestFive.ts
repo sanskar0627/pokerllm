@@ -1,4 +1,4 @@
-import type { Card, ClientPlayer } from '@/types/poker'
+import type { ActionLog, Card, ClientPlayer, WinnerInfo } from '@/types/poker'
 import { evaluateHand, getBestHand, type HandResult } from '@/lib/handEvaluator'
 
 export function openCards(player: ClientPlayer | undefined): Card[] | null {
@@ -45,4 +45,69 @@ export function describeHand({ rank, name, tiebreak: t }: HandResult): string {
     case 10: return `${WORD[t[0]]} high`
     default: return `${name}, ${WORD[t[0]]} high`
   }
+}
+
+const sameName = (a: HandResult, b: HandResult) => describeHand(a) === describeHand(b)
+
+function firstDifference(a: HandResult, b: HandResult): number {
+  const x = [...new Set(a.tiebreak)], y = [...new Set(b.tiebreak)]
+  return x.findIndex((v, i) => v !== y[i])
+}
+
+export function describeAgainst(hand: HandResult, shown: HandResult[]): string {
+  const rivals = shown.filter(h => sameName(h, hand))
+  const splits = (h: HandResult) => rivals.map(r => firstDifference(h, r)).filter(i => i >= 0)
+  const mine = splits(hand)
+  if (mine.length === 0) return describeHand(hand)
+  const from = Math.min(...rivals.flatMap(splits))
+  const deciders = [...new Set(hand.tiebreak)].slice(from, Math.max(...mine) + 1).map(v => WORD[v])
+  return `${describeHand(hand)}, ${deciders.join('-')} kicker${deciders.length > 1 ? 's' : ''}`
+}
+
+export function isFoldWin(winners: WinnerInfo[]): boolean {
+  return winners[0]?.handName === 'Last Standing'
+}
+
+export function netResult(player: ClientPlayer | undefined, winners: WinnerInfo[]): number | null {
+  if (!player?.isActive || player.cards.length === 0) return null
+  return winners.filter(w => w.playerId === player.id).reduce((n, w) => n + w.amount, 0) - player.totalBet
+}
+
+export function netText(net: number): string {
+  const sign = net > 0 ? '+' : net < 0 ? '−' : ''
+  return `You: ${sign}${Math.abs(net).toLocaleString()}`
+}
+
+export function ranOutOfTime(player: ClientPlayer | undefined, log: ActionLog[]): 'folded' | 'checked' | null {
+  const last = log.findLast(e => e.playerId === player?.id)
+  return last?.timedOut ? last.action === 'fold' ? 'folded' : 'checked' : null
+}
+
+export interface PotWin extends WinnerInfo {
+  best: ReturnType<typeof bestFive>
+  hand: string
+  pot:  'Pot won' | 'Split pot' | 'Main pot' | 'Side pot'
+}
+
+export function readShowdown(winners: WinnerInfo[], players: ClientPlayer[], board: Card[]) {
+  const best = new Map(players.map(p => [p.id, p.folded || !p.isActive || isFoldWin(winners) ? null : bestFive(openCards(p), board)]))
+  const shown = [...best.values()].flatMap(b => b ? [b.hand] : [])
+  const top = getTopHand(shown)
+  const label = (id: string) => { const b = best.get(id); return b ? describeAgainst(b.hand, shown) : '' }
+  const hasTop = (id: string) => { const b = best.get(id); return !b || !top || isSameHand(b.hand, top) }
+  const split = winners.length > 1 && winners.every(w => hasTop(w.playerId))
+  const wins = [...winners].sort((a, b) => b.amount - a.amount).map((w): PotWin => ({
+    ...w,
+    best: best.get(w.playerId) ?? null,
+    hand: label(w.playerId),
+    pot: winners.length === 1 ? 'Pot won' : split ? 'Split pot' : hasTop(w.playerId) ? 'Main pot' : 'Side pot',
+  }))
+  return { wins, split, best, label }
+}
+
+function getTopHand(hands: HandResult[]): HandResult | undefined {
+  return [...hands].sort((a, b) => {
+    const i = a.tiebreak.findIndex((v, k) => v !== b.tiebreak[k])
+    return a.rank - b.rank || (i < 0 ? 0 : b.tiebreak[i] - a.tiebreak[i])
+  })[0]
 }
