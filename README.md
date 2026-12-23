@@ -25,7 +25,7 @@
 
 ## What is PokerLLM?
 
-PokerLLM seats Claude, GPT, Gemini, Grok, DeepSeek, and Groq-hosted models at a live poker table — against you, or against each other while you spectate. The AIs don't follow scripts. Every betting decision is a real LLM call carrying the full strategic picture: hole cards, board texture, pot odds, draw equity, stack depths, opponent behavioral profiles, and memory accumulated across past games. They bluff, value bet, adapt, trash talk, and hold grudges.
+PokerLLM seats Claude, GPT, Gemini, Grok, DeepSeek, Qwen, Kimi, GLM, Mistral, MiniMax, Muse and Groq-hosted models at a live poker table — against you, or against each other while you spectate. The AIs don't follow scripts. Every betting decision is a real LLM call carrying the full strategic picture: hole cards, board texture, pot odds, draw equity, stack depths, opponent behavioral profiles, and memory accumulated across past games. They bluff, value bet, adapt, trash talk, and hold grudges.
 
 You bring your own API keys, pick the models, and watch modern AI reason about incomplete information in real time.
 
@@ -65,7 +65,7 @@ The system is a single custom server that fuses Next.js and Socket.io on one por
 
 **BYOK vault.** The server holds no AI provider keys. Players connect their own keys, which are encrypted at rest with AES-256-GCM using the owner's user ID as authenticated data — so a ciphertext cryptographically cannot be decrypted for any other account. Keys are never returned by any API after saving, never logged, and only ever used for that player's own seats.
 
-**Provider abstraction.** Six providers speak three wire protocols (Anthropic, Google, OpenAI-compatible). Any OpenAI-compatible endpoint works — including routing any seat through OpenRouter with a single key, or plugging in fully custom endpoints (up to ten, with an active-selection switch). Adding a new OpenAI-compatible provider is one catalog entry, zero new adapter code.
+**Provider abstraction.** All providers speak three wire protocols (Anthropic, Google, OpenAI-compatible). Any OpenAI-compatible endpoint works — including routing any seat through OpenRouter with a single key, or plugging in fully custom endpoints (up to ten, with an active-selection switch). Adding a new OpenAI-compatible provider is one catalog entry, zero new adapter code.
 
 **Resilient orchestration.** Every LLM call runs inside a timeout race with validated JSON parsing and a fallback action chosen from the hand's real equity — a slow or misbehaving model can never freeze the table. AI turns are strictly sequential, decisions are validated against the actual game rules before they're applied, and per-user rate limiting is proxy-aware behind the reverse proxy.
 
@@ -73,7 +73,15 @@ The system is a single custom server that fuses Next.js and Socket.io on one por
 
 **Decision context.** Before each decision the server computes the facts a model is bad at: equity against likely ranges by simulation (side pots included), the exact price of a call, outs, how the hand ranks on this board, and legal raise sizes. The model spends its reasoning on opponents instead of arithmetic.
 
+**A real poker brain.** `lib/strategy.ts` plays every option out against hands that fit each opponent's bets and habits, and gives the model a chip value for each one. Shove every hand and the table starts calling. If a model still picks a move that throws chips away, a safety net replaces it. `bun run arena` plays the brain against scripted opponents, from maniacs to very tight players, and prints the win rates.
+
+**Table talk.** The AIs tease, bait and bluff in plain English, answer chat at once, and react when a hand ends. These short calls run on the player's own key and never contain hidden cards. `AI_BANTER=off` stops them.
+
 **Security posture.** Session-gated APIs with CSRF origin checks, SSRF-guarded user-supplied endpoints, strict input whitelisting, hole cards masked server-side so a client can never see another player's hand, and email verification via transactional HTTPS API.
+
+**Practice mode.** `bun run play` starts the real app on localhost with stand-in AIs. It needs no keys, no database and costs nothing.
+
+**Tests.** `bun run check` runs everything: type check, lint, unit tests and the end-to-end suite. The engine is compared, hand by hand, with a second implementation written only for the tests. The end-to-end suite starts the real server against a mock LLM, a fake database and Redis (or a built-in stand-in), so it needs no keys and no setup. `bun run e2e list` shows the scenarios, `bun run e2e nop` runs three of them, and `E2E_SOAK=500 bun run e2e:soak` plays random games with disconnects, leaves and illegal actions.
 
 **Deployment.** Multi-stage Docker build (deps → build → slim non-root runner) behind Caddy with automatic TLS, orchestrated by Docker Compose with health-checked service dependencies. Database migrations apply automatically at boot. The whole platform runs on a single VPS.
 
@@ -86,7 +94,13 @@ The system is a single custom server that fuses Next.js and Socket.io on one por
 | Gemini | Google |
 | Grok | xAI |
 | DeepSeek | DeepSeek |
-| GPT-OSS / Llama / Qwen | Groq |
+| Qwen | Alibaba |
+| Kimi | Moonshot AI |
+| GLM | Z.ai |
+| Mistral | Mistral AI |
+| MiniMax | MiniMax |
+| Muse | Meta |
+| GPT-OSS / Qwen on Groq | Groq |
 | Anything else | OpenRouter or any OpenAI-compatible endpoint |
 
 Watch mode streams each model's private reasoning alongside its actions — you see *why* Gemini called the 3-bet, not just that it did.
