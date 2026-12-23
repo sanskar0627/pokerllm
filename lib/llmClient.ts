@@ -77,7 +77,7 @@ export function classifyError(err: unknown): LLMError {
 const CIRCUIT_THRESHOLD   = 3
 const CIRCUIT_COOLDOWN_MS = 60_000
 
-const circuits = new Map<string, { failures: number; openedAt: number | null }>()
+const circuits = new Map<string, { failures: number; openedAt: number | null; reason: string }>()
 
 function boundedSet<V>(map: Map<string, V>, max: number, key: string, value: V): void {
   if (!map.has(key) && map.size >= max) {
@@ -103,8 +103,13 @@ export function recordSuccess(key: string): void {
   circuits.delete(key)
 }
 
-export function recordFailure(key: string): void {
-  const c = circuits.get(key) ?? { failures: 0, openedAt: null }
+export function circuitReason(key: string): string {
+  return circuits.get(key)?.reason ?? ''
+}
+
+export function recordFailure(key: string, reason = ''): void {
+  const c = circuits.get(key) ?? { failures: 0, openedAt: null, reason: '' }
+  c.reason = reason || c.reason
   c.failures++
   if (c.failures >= CIRCUIT_THRESHOLD && c.openedAt === null) {
     c.openedAt = Date.now()

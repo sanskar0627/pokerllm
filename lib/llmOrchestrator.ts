@@ -3,7 +3,7 @@ import type { AIModel, AIReflection, ActionPayload, GameState, Player, PlayerAct
 import { getLegalActions } from '@/lib/gameEngine'
 import { resolveProviderRuntime } from '@/lib/aiProviders/service'
 import {
-  LLMError, callModel, circuitKey, classifyError, isCircuitOpen, recordFailure, recordSuccess,
+  LLMError, callModel, circuitKey, classifyError, isCircuitOpen, circuitReason, recordFailure, recordSuccess,
 } from '@/lib/llmClient'
 import {
   clearGameMemory, echoesChat, getChat, getGameMemories, getMemory, handNumber, isRepetitiveChat,
@@ -180,13 +180,13 @@ export interface AIDecisionResult extends ActionPayload {
 
 function explain(err: LLMError): string {
   switch (err.kind) {
-    case 'auth':       return 'API key was rejected. Check it in AI Players'
-    case 'model':      return 'model is not available on this key. Pick another in AI Players'
-    case 'quota':      return 'API account is out of credit'
-    case 'rate_limit': return 'API rate limit reached'
-    case 'timeout':    return 'took too long to respond'
-    case 'empty':      return 'gave no usable answer'
-    default:           return 'API returned an error'
+    case 'auth':       return 'the API key was rejected'
+    case 'model':      return 'this model is not available on your key'
+    case 'quota':      return 'the API account is out of credit'
+    case 'rate_limit': return 'the API rate limit was reached'
+    case 'timeout':    return 'it took too long'
+    case 'empty':      return 'the reply made no sense'
+    default:           return 'the API returned an error'
   }
 }
 
@@ -235,13 +235,13 @@ export async function getAIDecision(state: GameState, playerId: string): Promise
   const auto = (type: NonNullable<AIDecisionResult['_status']>['type'], why: string): AIDecisionResult => {
     const { action, amount } = autoAction(spot)
     record(action, amount, `(no answer from the model, played on maths: ${Math.round(spot.equity * 100)}% equity)`)
-    return { ...base, action, amount, _status: { type, message: `${player.name} ${why}. Using auto-${action}.` } }
+    return { ...base, action, amount, _status: { type, message: `${player.name} ${why}. Autopilot is playing its hand.` } }
   }
 
   const circuit = circuitKey(state.userId, player.model)
   if (isCircuitOpen(circuit)) {
     await new Promise(r => setTimeout(r, 500))
-    return auto('circuit_open', 'is paused after repeated API failures')
+    return auto('circuit_open', `is resting for a minute: ${circuitReason(circuit) || 'the API keeps failing'}`)
   }
 
   const abort = new AbortController()
@@ -288,10 +288,10 @@ export async function getAIDecision(state: GameState, playerId: string): Promise
   } catch (err) {
     if (gameOver) return { ...base, ...autoAction(spot) }
     const e = classifyError(err)
-    recordFailure(circuit)
+    recordFailure(circuit, explain(e))
     console.error(`[LLM] ${player.model} failed (${e.kind}${e.status ? ` ${e.status}` : ''}): ${e.message}`)
     const type = e.kind === 'timeout' ? 'timeout' : e.kind === 'rate_limit' || e.kind === 'quota' ? 'rate_limit' : 'error'
-    return auto(type, explain(e))
+    return auto(type, `did not answer: ${explain(e)}`)
   } finally {
     clearTimeout(timer)
     if (inFlight.get(state.id) === abort) inFlight.delete(state.id)

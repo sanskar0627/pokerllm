@@ -145,9 +145,9 @@ export function useSocket(): UseSocketReturn {
       }
     })
     socket.on('ai_status', (payload: AIStatusPayload) => {
-      setAiStatusMessages(prev => [...prev, payload])
+      setAiStatusMessages(prev => [...prev.filter(m => m.playerId !== payload.playerId), payload])
       setTimeout(() => {
-        setAiStatusMessages(prev => prev.filter(m => m.ts !== payload.ts))
+        setAiStatusMessages(prev => prev.filter(m => m !== payload))
       }, 6000)
     })
     socket.on('ai_thinking_log', (entry: AIThinkingEntry) => {
