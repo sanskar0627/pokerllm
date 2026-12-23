@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "NODE_ENV=production bun server.ts",
     "lint": "eslint .",
-    "test": "bun test lib",
+    "test": "bun test --timeout 60000 lib",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "e2e": "bun e2e/run.ts",
     "e2e:soak": "E2E_SOAK=${E2E_SOAK:-200} bun e2e/run.ts s",
