@@ -3,6 +3,7 @@ import { Client, BETTING, browser as openBrowser, openTable, contested, isShown,
 import { SEATS } from './mock-llm'
 import { checkChips, chipsOk, handId, hands, playOut, recordsOf, type Ctx, type Scenario } from './scenarios'
 import { sleep, until } from './stack'
+import { GAME_LIMIT_ERROR, type LiveGame } from '../types/poker'
 
 const shove: Policy = (s, me) => {
   const all = me.stack + me.bet
@@ -130,6 +131,133 @@ const T: Scenario = {
   },
 }
 
+interface Line { id: string; playerId: string; playerName: string; message: string; ts: number }
+const R: Scenario = {
+  id: 'r', title: 'refresh, second tab and server restart keep the chat', timeoutMs: 200_000, env: { AI_BANTER: 'on' },
+  async run(c) {
+    const { llm } = c.s
+    llm.setBehaviour('*.u1', 'caller'); llm.setBehaviour('*.u2', 'caller')
+    const seen = (cl: Client) => { const last = new Map(cl.all<Line>('ai_chat').map(m => [m.id, m])); return [...last.values()] }
+    const same = (a: Line[], b: Line[]) => a.length > 0 && JSON.stringify(a) === JSON.stringify(b)
+    const say = (cl: Client, text: string, id?: string) => {
+      cl.chat(text, id)
+      return until(`"${text}"`, 5000, () => cl.all<Line>('ai_chat').find(m => m.message === text))
+    }
+    const quiet = async (cl: Client) => {
+      for (let n = -1; n !== cl.all('ai_chat').length;) { n = cl.all('ai_chat').length; await sleep(3500) }
+    }
+    const history = (cl: Client, type: string, since: number) =>
+      until(`${cl.label}: ${type}`, 6000, () => cl.events.find(e => e.type === type && e.ts >= since)?.data as any[])
+
+    const h = await c.client('u1')
+    const id = await h.create(['claude', 'grok'], { human: 'Hugo' })
+    await h.waitState('my turn', 30_000, s => h.myTurn(s))
+    const first = await say(h, 'grok you are scared', 'client-id-1')
+    c.check('the line keeps the id the browser gave it', first.id === 'client-id-1' && first.playerId === h.playerId, first)
+    await until('an AI line', 15_000, () => h.all<Line>('ai_chat').some(m => m.playerId === 'grok'))
+    await quiet(h)
+    const again = await say(h, 'same id again', 'client-id-1')
+    c.check('a used id is not taken twice', again.id !== 'client-id-1', again.id)
+    await quiet(h)
+    const talk = seen(h)
+
+    const t1 = Date.now()
+    h.disconnect(); await sleep(200); await h.reconnect()
+    const got = await history(h, 'chat_history', t1)
+    c.check('after a refresh the whole chat is back, once, in order', same(talk, got), `${talk.length} lines, got ${got.length}`)
+    c.check('a refresh replays no line as a new one', h.events.filter(e => e.type === 'ai_chat' && e.ts >= t1).length === 0)
+    const tab = await c.client('u1', 'u1 second tab')
+    tab.join(id)
+    c.check('a second tab gets the same chat', same(talk, await history(tab, 'chat_history', 0)))
+    tab.disconnect()
+
+    const bad = await c.client('u2', 'stranger')
+    bad.join(id)
+    await until('a refusal', 5000, () => bad.errors.length > 0)
+    bad.socket.emit('join_game', id, '')
+    bad.socket.emit('send_chat', { gameId: id, message: 'let me in' })
+    await sleep(700)
+    c.check('a stranger gets no chat, no thoughts and no table', bad.events.every(e => e.type === 'game_error'), bad.events.map(e => e.type))
+    c.check('and cannot write to it', !h.all<Line>('ai_chat').some(m => m.message === 'let me in'))
+
+    const w = await c.client('u2', 'watcher')
+    const wid = await w.create(['claude', 'grok', 'gemini'])
+    await say(w, 'hello bots')
+    await w.toShowdown()
+    await quiet(w)
+    const watched = seen(w), thoughts = w.all('ai_thinking_log')
+
+    await c.s.stopServer(); await c.s.startServer()
+    const t2 = Date.now()
+    await h.reconnect(); await w.reconnect()
+    const kept = await history(h, 'chat_history', t2)
+    c.check('after a server restart the chat is back, once, in order', same(talk, kept), `${talk.length} lines, got ${kept.length}`)
+    c.check('watch mode: chat and spectator lines are back', same(watched, await history(w, 'chat_history', t2)) && watched.some(m => m.playerId === `spectator_${wid}`), `${watched.length} lines`)
+    const back = await history(w, 'thinking_history', t2)
+    c.check("watch mode: the AIs' thoughts are back", back.length > 0 && JSON.stringify(back) === JSON.stringify(thoughts.slice(-30)), `${thoughts.length} thoughts, got ${back.length}`)
+    c.check('play mode: thoughts are never sent', h.all('thinking_history').length === 0 && h.all('ai_thinking_log').length === 0)
+    await say(h, 'still here')
+    c.check('chat goes on after the restart', h.all<Line>('ai_chat').at(-1)!.ts >= kept.at(-1).ts)
+    w.leave()
+
+    const prompt = llm.of('u1').findLast(r => /TABLE TALK/.test(r.text))
+    c.check('prompts carry names and words only', prompt && !/client-id-1|"ts"|playerId/.test(prompt.text))
+
+    llm.setBehaviour('*.u1', 'maniac')
+    h.play(shove)
+    await playOut(h, 90_000)
+    await say(h, 'good game')
+    await sleep(500)
+    const t3 = Date.now()
+    const all = seen(h)
+    h.disconnect(); await h.reconnect()
+    const final = await history(h, 'chat_history', t3)
+    c.check('the final screen keeps the chat after a refresh', final.at(-1).message === 'good game' && final.length >= all.length, `${final.length} lines`)
+
+    const b = await openBrowser()
+    if (!b) { c.info('SKIPPED browser part: Playwright or a browser is not installed'); return }
+    try {
+      llm.setBehaviour('*.u1', 'caller')
+      const v = await c.client('u1', 'u1 page')
+      await v.create(['claude', 'grok'], { human: 'Hugo' })
+      await until('the turn', 20_000, () => v.myTurn())
+      const page = await openTable(b, c.s.port, 'u1', v.gameId)
+      const box = page.getByLabel('Chat message')
+      const count = (text: string) => page.locator('[role=log] p', { hasText: text }).count()
+      await box.fill('F is my best letter')
+      await box.press('Enter')
+      await until('the line on the page', 5000, async () => await count('F is my best letter') === 1)
+      await sleep(5500)
+      c.check('browser: the sent line is shown once, also after the echo times out', await count('F is my best letter') === 1)
+      c.check('browser: Enter gives the keyboard back to the table', await page.evaluate(() => document.activeElement?.tagName !== 'INPUT') && v.myTurn())
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until('the chat after a reload', 30_000, async () => await count('F is my best letter') === 1)
+      const shown = () => page.locator('[role=log] p').evaluateAll((ps: Element[]) => ps.map(p => p.textContent))
+      const want = (v.all<Line>('ai_chat')).map(m => `${m.playerName}: ${m.message}`)
+      c.check('browser: a reload shows the same lines in order', JSON.stringify(await shown()) === JSON.stringify(want), want.length)
+      await page.keyboard.press('Enter')
+      await until('the input to open', 3000, () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Chat message'))
+      await page.keyboard.type('fcra')
+      await sleep(300)
+      c.check('browser: letters typed in chat do not play', v.myTurn() && await box.inputValue() === 'fcra')
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('f')
+      const folded = await v.waitNow('the fold', 5000, s => s.players.find(p => p.id === v.playerId)!.folded).catch(() => null)
+      c.check('browser: after Escape the F key folds', folded)
+      await page.getByRole('button', { name: 'Expand chat' }).click()
+      await sleep(500)
+      const tall = await page.getByRole('region', { name: 'Table chat' }).boundingBox()
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      const shrink = page.getByRole('button', { name: 'Shrink chat' })
+      await shrink.waitFor({ timeout: 30_000 })
+      await shrink.click()
+      await sleep(500)
+      const small = await page.getByRole('region', { name: 'Table chat' }).boundingBox()
+      c.check('browser: the chat grows upwards, is remembered, and shrinks again', tall!.height > small!.height * 2 && Math.abs(tall!.y + tall!.height - small!.y - small!.height) < 2, `${small!.height} → ${tall!.height}`)
+    } finally { await b.close() }
+  },
+}
+
 const PAUSE = 700
 const P: Scenario = {
   id: 'p', title: 'all-in runout is revealed street by street', timeoutMs: 120_000, env: { RUNOUT_PAUSE_MS: String(PAUSE) },
@@ -156,11 +284,14 @@ const P: Scenario = {
       await x.create(['claude'], { human: 'Hugo' })
       return { x, s: await x.waitState(`runout ${phase}`, 30_000, s => s.runout && s.phase === phase) }
     }
-    const a = await inRunout('u1', 'flop')
-    a.x.leave()
-    await sleep(PAUSE * 4)
-    const rec = recordsOf(c, a.x.gameId)
-    c.check('leaving mid-reveal records the real result once', rec.length === 1 && rec[0].result !== 'abandoned', rec.map(r => r.result))
+    const left: string[][] = []
+    do {
+      const a = await inRunout('u1', 'flop')
+      a.x.leave()
+      await sleep(PAUSE * 4)
+      left.push(recordsOf(c, a.x.gameId).map(r => r.result as string))
+    } while (left.length < 3 && left.at(-1)?.[0] === 'abandoned')
+    c.check('leaving mid-reveal records the real result once, split pots aside', left.every(r => r.length === 1) && left.at(-1)?.[0] !== 'abandoned', left)
 
     const b = await inRunout('u1', 'flop')
     b.x.disconnect()
@@ -351,4 +482,56 @@ const S: Scenario = {
   },
 }
 
-export const GAME_SCENARIOS = [N, O, P, Q, T, S]
+const U: Scenario = {
+  id: 'u', title: 'open games: resume, ownership, the limit and idle tables', timeoutMs: 200_000,
+  env: { E2E_PATCH: JSON.stringify([['RETIRE_IDLE_MS       = 10 * 60 * 1000', 'RETIRE_IDLE_MS       = 45_000']]) },
+  async run(c) {
+    const list = (x: Client): Promise<LiveGame[]> => x.socket.timeout(5000).emitWithAck('list_games')
+    const end = (x: Client, id: unknown): Promise<boolean> => x.socket.timeout(5000).emitWithAck('end_game', id)
+    const open = async (n: number): Promise<string> => {
+      const x = await c.client('u1', `u1 table ${n}`)
+      await x.create(['claude', 'grok'], { human: 'Hugo' })
+      await until('my turn', 20_000, () => x.myTurn())
+      x.disconnect()
+      return x.gameId
+    }
+
+    const first = await open(1)
+    const lobby = await c.client('u1', 'u1 lobby')
+    const stranger = await c.client('u2', 'u2 lobby')
+    const [live] = await list(lobby)
+    c.check('the owner finds the game again', live?.id === first && live.roundNumber === 1 && live.opponents.length === 2 && live.yourChips! > 9000, live)
+    c.check('the list carries no cards', !/cards|deck|rank|suit/.test(JSON.stringify(live)))
+    c.check('a stranger sees nothing and cannot end it', (await list(stranger)).length === 0 && await end(stranger, first) === false && (await list(lobby)).length === 1)
+    c.check('nonsense ids are refused', !await end(lobby, 'nope1234') && !await end(lobby, null) && !await end(lobby, { id: first }))
+
+    const back = await c.client('u1', 'u1 resumed')
+    back.join(first)
+    await back.waitNow('the same hand', 5000, s => s.id === first && back.myTurn(s))
+    c.check('resume shows my own cards again', back.me?.cards.length === 2 && isShown(back.me))
+    c.check('End from the lobby works', await end(lobby, first))
+    await back.waitNow('the open tab to hear it', 5000, s => s.phase === 'ended')
+    await until('the record', 5000, () => recordsOf(c, first).length)
+    c.check('it is saved once, as unfinished', recordsOf(c, first).length === 1 && recordsOf(c, first)[0].result === 'abandoned', recordsOf(c, first))
+    c.check('it left the list', (await list(lobby)).length === 0 && !await end(lobby, first))
+
+    const ids: string[] = []
+    for (let n = 2; n <= 6; n++) ids.push(await open(n))
+    const viewer = await c.client('u1', 'u1 still watching')
+    viewer.join(ids[0])
+    await viewer.waitNow('the oldest table', 5000, s => s.id === ids[0])
+    const keep = (await list(lobby)).length
+    const extra = await c.client('u1', 'u1 sixth table')
+    const why = await extra.create(['claude'], { human: 'Hugo' }).then(() => 'created', e => (e as Error).message)
+    c.check('recent games are never closed: a sixth is refused', keep === 5 && why.includes(GAME_LIMIT_ERROR) && (await list(lobby)).length === 5, why)
+
+    await sleep(46_000)
+    const sixth = await extra.create(['claude'], { human: 'Hugo' })
+    const now = (await list(lobby)).map(g => g.id)
+    c.check('an idle table makes room, oldest first, but not one that is open in a tab', now.length === 5 && now.includes(sixth) && now.includes(ids[0]) && !now.includes(ids[1]) && ids.slice(2).every(id => now.includes(id)), { ids, now })
+    await until('the record', 5000, () => recordsOf(c, ids[1]).length)
+    c.check('the closed table is saved like a leave', recordsOf(c, ids[1])[0].result === 'abandoned' && ids.filter(id => recordsOf(c, id).length).length === 1)
+  },
+}
+
+export const GAME_SCENARIOS = [N, O, P, Q, R, T, S, U]

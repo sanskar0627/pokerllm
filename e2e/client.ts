@@ -112,7 +112,7 @@ export class Client {
   join(gameId = this.gameId): void { this.gameId = gameId; this.socket.emit('join_game', gameId, `human_${gameId}`) }
   action(action: string, amount?: number): void { this.socket.emit('player_action', { gameId: this.gameId, playerId: this.playerId, action, amount }) }
   nextRound(): void { this.socket.emit('next_round', this.gameId) }
-  chat(message: string): void { this.socket.emit('send_chat', { gameId: this.gameId, message }) }
+  chat(message: string, id?: string): void { this.socket.emit('send_chat', { gameId: this.gameId, message, id }) }
   leave(): void { this.socket.emit('leave_game', this.gameId) }
   disconnect(): void { this.socket.disconnect() }
   async reconnect(): Promise<void> { const id = this.gameId; await this.connect(); this.join(id) }
