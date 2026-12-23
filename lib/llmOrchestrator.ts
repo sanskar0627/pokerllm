@@ -1,7 +1,4 @@
-/**
- * Runs the AI seats: builds the context, asks the model, checks the answer
- * against the rules, and turns finished hands into memory.
- */
+import { buildBanterPrompt, talkCue, type BanterTrigger } from '@/lib/aiTalk'
 import type { AIModel, AIReflection, ActionPayload, GameState, Player, PlayerAction } from '@/types/poker'
 import { getLegalActions } from '@/lib/gameEngine'
 import { resolveProviderRuntime } from '@/lib/aiProviders/service'
@@ -14,17 +11,17 @@ import {
 } from '@/lib/aiMemory'
 import { promoteGameLearnings, recall, subjectOf, type LongTermMemory } from '@/lib/permanentMemory'
 import { buildPrompt, buildReflectionPrompt, fmt, foldIsGiveaway, readSpot, safeName, type Spot } from '@/lib/aiContext'
-import { REFLECT_SYSTEM, buildSystemPrompt } from '@/lib/aiPersonas'
+import { valueOf } from '@/lib/strategy'
+import { REFLECT_SYSTEM, buildBanterSystem, buildSystemPrompt } from '@/lib/aiPersonas'
 
-export { addChatMessage, clearGameMemory, getGameMemories, rehydrateAIMemory } from '@/lib/aiMemory'
+export { addChatMessage, clearGameMemory, getChat, getGameMemories, rehydrateAIMemory } from '@/lib/aiMemory'
 
-const DECISION_BUDGET_MS = 115_000   // the client shows a 120s clock
+const DECISION_BUDGET_MS = 115_000
 const REFLECT_BUDGET_MS  = 60_000
-const LAST_REFLECTIONS_MS = 15_000   // how long a finished game waits for its last lessons
+const LAST_REFLECTIONS_MS = 15_000
 const RECALL_WAIT_MS     = 5_000
 const RETRY_DELAY_MS     = 1_500
 
-// Replies come from endpoints users choose, and parsing blocks the whole server
 const MAX_PARSE_CHARS    = 20_000
 const MAX_PARSE_STARTS   = 60
 
@@ -33,8 +30,6 @@ const DEV = process.env.NODE_ENV !== 'production'
 export function logAIConnectionStatus(selectedAIs: AIModel[]): void {
   console.log(`[LLM] Seats on the owner's own keys: ${selectedAIs.join(', ')}`)
 }
-
-// ─── Reading the model's answer ──────────────────────────────────────────────
 
 export interface Decision {
   action:   PlayerAction
@@ -45,9 +40,7 @@ export interface Decision {
   notes:    { about: string; note: string }[]
 }
 
-/** The last complete JSON object that has `key`. Survives prose, fences and <think> blocks. */
 export function extractJson(raw: string, key: string): Record<string, unknown> | null {
-  // The answer comes last, after any reasoning
   const tail = raw.slice(-MAX_PARSE_CHARS)
   const thought = Math.max(tail.lastIndexOf('</think>'), tail.lastIndexOf('</thinking>'))
   const text = thought >= 0 ? tail.slice(thought) : tail
@@ -76,7 +69,6 @@ export function extractJson(raw: string, key: string): Record<string, unknown> |
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
 
-/** Turn a reply into a legal move, or null when there is no usable answer in it. */
 export function parseDecision(raw: string, state: GameState, playerId: string): Decision | null {
   const obj = extractJson(raw, 'action')
   if (!obj) return null
@@ -93,13 +85,11 @@ export function parseDecision(raw: string, state: GameState, playerId: string): 
         : Math.min(legal.maxRaiseTo, Math.max(legal.minRaiseTo, Number.isFinite(asked) ? asked : 0))
     } else action = legal.canCheck ? 'check' : 'call'
   } else if (word === 'call' || word === 'check' || word === 'fold') {
-    // Folding when checking is free, or calling nothing, both mean check
     if (legal.canCheck) action = 'check'
-    else if (word === 'check') return null   // illegal and ambiguous: ask again
+    else if (word === 'check') return null
     else action = word
   } else return null
 
-  // Newer replies use "memory"; "memory_save" is the older single-note form
   const list = Array.isArray(obj.memory) ? obj.memory : []
   const notes = list.slice(0, 2).flatMap((n: unknown) => {
     const o = (n ?? {}) as Record<string, unknown>
@@ -116,10 +106,6 @@ export function parseDecision(raw: string, state: GameState, playerId: string): 
   }
 }
 
-/**
- * Where a note belongs: an opponent id, 'self', 'table', or null when we cannot
- * tell. Guessing would file a read on one player as a fact about everyone.
- */
 export function noteTarget(about: string, state: GameState, playerId: string): string | null {
   const clean = (s: string) => safeName(s.replace(/\((human|you)\)/gi, '').replace(/^@/, '').replace(/['’]s$/, '')).toLowerCase()
   const key = clean(about)
@@ -134,12 +120,9 @@ export function noteTarget(about: string, state: GameState, playerId: string): s
   return null
 }
 
-// ─── Long-term recall, loaded once per game and seat ─────────────────────────
-
 const NOTHING: LongTermMemory = { human: null, notes: [] }
 const recalled = new Map<string, Promise<LongTermMemory>>()
 
-// Games being written to long-term memory, by user: a rematch waits for them
 const finishing = new Map<string, Set<Promise<void>>>()
 const saving = new Map<string, Promise<unknown>>()
 
@@ -162,30 +145,37 @@ function recallFor(state: GameState, player: Player): Promise<LongTermMemory> {
     () => recall(model, state.userId, others),
   ).catch(err => {
     console.error('[memory] recall failed:', (err as Error).message)
-    recalled.delete(key)   // try again next turn
+    recalled.delete(key)
     return NOTHING
   })
   recalled.set(key, load)
   return load
 }
 
-// ─── When the model cannot answer ────────────────────────────────────────────
-
-/** A sensible move from the maths alone, so an outage neither folds aces nor calls off a stack. */
-export function autoAction(spot: Spot, bigBlind: number): PlayerAction {
-  if (spot.legal.canCheck) return 'check'
-  if (spot.legal.callAmount <= bigBlind && spot.equity >= spot.required * 0.8) return 'call'
-  return spot.equity >= spot.required + 0.05 ? 'call' : 'fold'
+export function autoAction(spot: Spot): { action: PlayerAction; amount: number } {
+  const { action, amount } = spot.advice.pickOne
+  return { action, amount }
 }
 
-// ─── Decisions ───────────────────────────────────────────────────────────────
+export function checkMove(d: Pick<Decision, 'action' | 'amount'>, spot: Spot, state: GameState): { action: PlayerAction; amount: number; saved: number } {
+  const keep = { action: d.action, amount: d.amount, saved: 0 }
+  if (process.env.AI_SAFETY_NET === 'off') return keep
+  const allowed = Math.max(state.bigBlind * 1.5, state.pot * 0.12)
+
+  const { options } = spot.advice
+  const calm = options.filter(o => o.action !== 'raise' || (d.action === 'raise' && o.amount < d.amount))
+  const better = calm.reduce((a, b) => (b.ev > a.ev ? b : a))
+  const saved = better.ev - valueOf(spot.advice, d.action, d.amount)
+  if (better.action === d.action && better.action !== 'raise') return keep
+  return saved > allowed ? { action: better.action, amount: better.amount, saved } : keep
+}
 
 export interface AIDecisionResult extends ActionPayload {
   _status?: {
     type: 'error' | 'rate_limit' | 'timeout' | 'fallback' | 'circuit_open'
     message: string
   }
-  _thinking?: string   // reasoning text for the watch-mode panel
+  _thinking?: string
 }
 
 function explain(err: LLMError): string {
@@ -225,7 +215,6 @@ async function askForDecision(
   throw last!
 }
 
-// The one decision in flight per game, so leaving stops paying for it
 const inFlight = new Map<string, AbortController>()
 
 export async function getAIDecision(state: GameState, playerId: string): Promise<AIDecisionResult> {
@@ -235,7 +224,7 @@ export async function getAIDecision(state: GameState, playerId: string): Promise
     return { ...base, action: getLegalActions(state, playerId).canCheck ? 'check' : 'fold', _status: { type: 'error', message: 'AI model not configured' } }
   }
 
-  const spot = readSpot(state, playerId)
+  let spot = readSpot(state, playerId)
   const { legal } = spot
   if (DEV) console.log(`[LLM] ${player.model}: ${player.cards.map(fmt).join(' ')} on ${state.communityCards.map(fmt).join(' ') || '-'}, equity ${Math.round(spot.equity * 100)}%, to call ${legal.callAmount}`)
 
@@ -244,14 +233,14 @@ export async function getAIDecision(state: GameState, playerId: string): Promise
       roundNumber: state.roundNumber, hand: handNumber(state), phase: state.phase, thinking, plan, action, amount,
     })
   const auto = (type: NonNullable<AIDecisionResult['_status']>['type'], why: string): AIDecisionResult => {
-    const action = autoAction(spot, state.bigBlind)
-    record(action, 0, `(no answer from the model, played on maths: ${Math.round(spot.equity * 100)}% equity)`)
-    return { ...base, action, _status: { type, message: `${player.name} ${why}. Using auto-${action}.` } }
+    const { action, amount } = autoAction(spot)
+    record(action, amount, `(no answer from the model, played on maths: ${Math.round(spot.equity * 100)}% equity)`)
+    return { ...base, action, amount, _status: { type, message: `${player.name} ${why}. Using auto-${action}.` } }
   }
 
   const circuit = circuitKey(state.userId, player.model)
   if (isCircuitOpen(circuit)) {
-    await new Promise(r => setTimeout(r, 500))   // keep the pace readable
+    await new Promise(r => setTimeout(r, 500))
     return auto('circuit_open', 'is paused after repeated API failures')
   }
 
@@ -259,7 +248,6 @@ export async function getAIDecision(state: GameState, playerId: string): Promise
   let gameOver = false
   abort.signal.addEventListener('abort', () => { gameOver = abort.signal.reason === 'game over' })
   inFlight.set(state.id, abort)
-  // Not everything we wait on listens to the signal (the database does not)
   const outOfTime = new Promise<never>((_, reject) => {
     abort.signal.addEventListener('abort', () => reject(new LLMError('timeout', 'Out of time', { retryable: false })))
   })
@@ -269,7 +257,8 @@ export async function getAIDecision(state: GameState, playerId: string): Promise
   try {
     let longTerm = NOTHING
     await within(RECALL_WAIT_MS * 2, recallFor(state, player).then(m => { longTerm = m }))
-    const prompt = buildPrompt({ state, playerId, memory: getMemory(state.id, playerId), longTerm, chat: getChat(state.id), spot })
+    if (longTerm.human) spot = readSpot(state, playerId, longTerm)
+    const prompt = buildPrompt({ state, playerId, memory: getMemory(state.id, playerId), longTerm, chat: getChat(state.id), spot, cue: talkCue(state, player, getChat(state.id)) })
     const d = await Promise.race([askForDecision(state, player, prompt, abort.signal), outOfTime])
     recordSuccess(circuit)
 
@@ -280,8 +269,15 @@ export async function getAIDecision(state: GameState, playerId: string): Promise
       if (target && !echoesChat(n.note, humanLines)) remember(state.id, playerId, target, n.note, handNumber(state))
     }
 
+    const move = checkMove(d, spot, state)
+    if (move.saved > 0) {
+      const changed = `${d.thinking} Wait, ${d.action === 'fold' ? 'folding' : `to ${d.action}`} here is a mistake. Better to ${move.action}${move.amount ? ` to ${move.amount}` : ''}.`
+      console.log(`[LLM] ${player.model} ${d.action} -> ${move.action} (saves ${Math.round(move.saved)})`)
+      record(move.action, move.amount, changed, d.plan)
+      return { ...base, action: move.action, amount: move.amount, _thinking: changed }
+    }
     if (d.action === 'fold' && foldIsGiveaway(state, player, legal)) {
-      record('call', 0, `${d.thinking} (wanted to fold, but the price was too good this short-handed)`, d.plan)
+      record('call', 0, `${d.thinking} Wait, this is too cheap to fold. I call.`, d.plan)
       return { ...base, action: 'call', _thinking: d.thinking }
     }
 
@@ -290,7 +286,7 @@ export async function getAIDecision(state: GameState, playerId: string): Promise
     console.log(`[LLM] ${player.model} ${d.action}${d.amount ? ` ${d.amount}` : ''} (${((Date.now() - started) / 1000).toFixed(1)}s, prompt ${prompt.length} chars)`)
     return { ...base, action: d.action, amount: d.amount, chat, _thinking: d.thinking }
   } catch (err) {
-    if (gameOver) return { ...base, action: autoAction(spot, state.bigBlind) }   // discarded by the server
+    if (gameOver) return { ...base, ...autoAction(spot) }
     const e = classifyError(err)
     recordFailure(circuit)
     console.error(`[LLM] ${player.model} failed (${e.kind}${e.status ? ` ${e.status}` : ''}): ${e.message}`)
@@ -302,15 +298,30 @@ export async function getAIDecision(state: GameState, playerId: string): Promise
   }
 }
 
-// ─── Learning from finished hands ────────────────────────────────────────────
+const BANTER_BUDGET_MS = 12_000
 
-/**
- * Reflection costs one API call per AI, so only hands worth learning from get
- * one: the first, every third, any that busts a player, and big pots.
- */
+export async function banter(state: GameState, speaker: Player, trigger: BanterTrigger): Promise<string | null> {
+  if (!speaker.model || isCircuitOpen(circuitKey(state.userId, speaker.model))) return null
+  const signal = AbortSignal.timeout(BANTER_BUDGET_MS)
+  try {
+    const runtime = await resolveProviderRuntime(state.userId, speaker.model)
+    if (!runtime?.apiKey || !runtime.model) return null
+    const raw = await callModel({
+      provider: speaker.model, runtime, kind: 'banter', signal,
+      system: buildBanterSystem(speaker.model),
+      user: buildBanterPrompt(state, speaker, trigger, getChat(state.id)),
+    })
+    const line = str(extractJson(raw, 'chat')?.chat, 120).replace(/[<>"]/g, '')
+    return line && !isRepetitiveChat(state.id, speaker.name, line) ? line : null
+  } catch (err) {
+    console.warn(`[LLM] ${speaker.model} banter skipped: ${classifyError(err).kind}`)
+    return null
+  }
+}
+
 export function shouldReflect(state: GameState): boolean {
   const dealt = state.players.filter(p => p.cards.length > 0)
-  if (state.communityCards.length === 0) return false   // everyone folded preflop
+  if (state.communityCards.length === 0) return false
   const hand = handNumber(state)
   if (hand === 1 || hand % 3 === 0) return true
   const inPlay = dealt.reduce((n, p) => n + p.stack, 0)
@@ -378,10 +389,6 @@ async function reflect(state: GameState, playerId: string): Promise<AIReflection
   }
 }
 
-/**
- * Turn a game's memory into long-term notes, then drop it. Runs when a game
- * ends, is left, or is reaped. Never throws.
- */
 export function finishGameMemory(state: GameState, outcome: 'finished' | 'unfinished'): Promise<void> {
   inFlight.get(state.id)?.abort('game over')
   const run = consolidate(state, outcome)
@@ -396,11 +403,10 @@ export function finishGameMemory(state: GameState, outcome: 'finished' | 'unfini
 async function consolidate(state: GameState, outcome: 'finished' | 'unfinished'): Promise<void> {
   try {
     await within(LAST_REFLECTIONS_MS, Promise.allSettled([...(pending.get(state.id) ?? [])]))
-    for (const a of reflecting.get(state.id) ?? []) a.abort()   // too late to be used
+    for (const a of reflecting.get(state.id) ?? []) a.abort()
     const memories = [...(getGameMemories(state.id) ?? [])]
     clearGameMemory(state.id)
     for (const p of state.players) recalled.delete(`${state.id}:${p.id}`)
-    // One game at a time per user, or two ending together would overwrite each other
     const save = () => Promise.all(memories.map(([id, mem]) => {
       const p = state.players.find(q => q.id === id)
       return p?.model ? promoteGameLearnings(p.model, mem, state, outcome) : null

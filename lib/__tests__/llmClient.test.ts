@@ -30,13 +30,12 @@ before(async () => {
       seen.push({ path: req.url ?? '', body })
       const r = handler(body, seen.length)
       res.writeHead(r.status ?? 200, { 'content-type': 'application/json', ...r.headers })
-      if (r.hang) { res.write(' '); return }   // headers sent, body never finishes
+      if (r.hang) { res.write(' '); return }
       res.end(JSON.stringify(r.json ?? {}))
     })
   })
   await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  // Official hosts are redirected to the mock; nothing leaves this machine
   globalThis.fetch = ((input: string, init?: RequestInit) => {
     const u = new URL(String(input))
     return realFetch(base + u.pathname + u.search, init)
@@ -51,7 +50,6 @@ after(() => {
 
 beforeEach(() => { seen = [] })
 
-// A fresh model id per call keeps the negotiated-shape cache out of the way
 function opts(provider: CallModelOptions['provider'], extra: Partial<CallModelOptions> & { model?: string; baseUrl?: string | null } = {}): CallModelOptions {
   const { model = `m-${++modelSeq}`, baseUrl = null, ...rest } = extra
   return { provider, runtime: { apiKey: KEY, model, baseUrl }, system: 'Reply in JSON', user: 'go', kind: 'decision', ...rest }
@@ -84,11 +82,32 @@ test('each provider sends its own ceiling and parameters', async () => {
   assert.equal(seen[3].path, '/api/v1/chat/completions')
 })
 
+test('newer seats use their official endpoint and parameters', async () => {
+  handler = () => chat(ANSWER)
+  const want = {
+    qwen: ['/compatible-mode/v1', 'max_completion_tokens'], kimi: ['/v1', 'max_completion_tokens'],
+    glm: ['/api/paas/v4', 'max_tokens'], mistral: ['/v1', 'max_tokens'],
+    minimax: ['/v1', 'max_completion_tokens'], muse: ['/v1', 'max_completion_tokens'],
+  } as const
+  for (const [provider, [path, param]] of Object.entries(want) as [keyof typeof want, readonly [string, string]][]) {
+    seen = []
+    assert.equal(await callModel(opts(provider)), ANSWER)
+    await callModel(opts(provider, { baseUrl: 'https://openrouter.ai/api/v1' }))
+    assert.equal(seen[0].path, `${path}/chat/completions`)
+    assert.equal(seen[0].body[param], 4000, provider)
+    assert.equal(seen[0].body.reasoning_effort, 'low', provider)
+    assert.equal(seen[1].body.max_tokens, 3000, provider)
+  }
+  seen = []
+  await callModel(opts('mistral', { model: 'mistral-small-2603' }))
+  await callModel(opts('mistral', { model: 'mistralai/mistral-small-2603', baseUrl: 'https://openrouter.ai/api/v1' }))
+  assert.ok(seen.every(s => !('reasoning_effort' in s.body)))
+})
+
 test('unsupported parameters are swapped or dropped one by one, then remembered', async () => {
   handler = body => {
     if ('max_tokens' in body) return bad({ message: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.", param: 'max_tokens', code: 'unsupported_parameter' })
     if ('reasoning_effort' in body) return bad({ message: 'Unrecognized request argument supplied: reasoning_effort' })
-    // Error body without an `error` field, as vLLM and Mistral send
     if ('response_format' in body) return { status: 422, json: { detail: [{ loc: ['body', 'response_format'], msg: 'Extra inputs are not permitted' }] } }
     return chat(ANSWER)
   }
@@ -171,9 +190,17 @@ test('Gemini: JSON config is sent, thoughts are skipped, truncation is retried',
     : { finishReason: 'STOP', content: { role: 'model', parts: [{ text: 'thinking', thought: true }, { text: ANSWER }] } }] } })
   assert.equal(await callModel(opts('gemini')), ANSWER)
   assert.deepEqual(seen.map(s => s.body.generationConfig), [
-    { maxOutputTokens: 4000, responseMimeType: 'application/json' },
-    { maxOutputTokens: 8000, responseMimeType: 'application/json' },
+    { maxOutputTokens: 4000, responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: 'low' } },
+    { maxOutputTokens: 8000, responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: 'low' } },
   ])
+})
+
+test('Gemini: an older model without thinking levels still answers', async () => {
+  handler = body => JSON.stringify(body).includes('thinkingLevel')
+    ? bad({ code: 400, message: 'Thinking level is not supported for this model.', status: 'INVALID_ARGUMENT' })
+    : { json: { candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [{ text: ANSWER }] } }] } }
+  assert.equal(await callModel(opts('gemini')), ANSWER)
+  assert.equal(seen.length, 2)
 })
 
 test('provider failures surface as typed errors, without SDK retries', async () => {
@@ -184,7 +211,7 @@ test('provider failures surface as typed errors, without SDK retries', async () 
   await failsWith(callModel(opts('gemini')), { kind: 'auth' })
   assert.equal(seen.length, 3)
 
-  handler = () => ({ json: { error: { code: 429, message: 'upstream busy' } } })   // OpenRouter: error in a 200
+  handler = () => ({ json: { error: { code: 429, message: 'upstream busy' } } })
   await failsWith(callModel(opts('grok')), { kind: 'rate_limit', status: 429 })
 })
 

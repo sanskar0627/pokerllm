@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPrompt, buildReflectionPrompt, fmt, likelyRange, readSpot } from '@/lib/aiContext'
+import { buildPrompt, buildReflectionPrompt, fmt, readSpot } from '@/lib/aiContext'
 import { archiveHand, dealHoleCards, getLegalActions, processAction, rotateBlinds } from '@/lib/gameEngine'
 import { determineWinners } from '@/lib/handEvaluator'
 import { autoAction, extractJson, parseDecision, shouldReflect } from '@/lib/llmOrchestrator'
@@ -14,7 +14,6 @@ const award = (s: GameState): GameState => {
   const winners = determineWinners(s)
   return { ...s, winners, players: s.players.map(p => ({ ...p, stack: p.stack + (winners.find(w => w.playerId === p.id)?.amount ?? 0) })) }
 }
-/** Play n random hands, returning the state with a new hand dealt. */
 function playHands(n: number, stacks = [20_000, 20_000, 20_000, 20_000, 20_000, 20_000]): GameState {
   let s = dealHoleCards(table(stacks))
   for (let h = 0; h < n; h++) {
@@ -109,15 +108,15 @@ test('position, price and stack risk are right', () => {
   const s = dealHoleCards(table([20_000, 1000]))
   const text = buildPrompt({ state: s, playerId: 'claude', memory: none, longTerm: blank, chat: [] })
   assert.match(text, /POSITION: Button and small blind/)
-  assert.match(text, /THIS HAND: 900/)   // the 1,000 stack caps it, 100 already in
+  assert.match(text, /THIS HAND: 900/)
   assert.match(text, /calling 100 needs 25%/)
 })
 
 test('a raise narrows the assumed range', () => {
   let s = dealHoleCards(table([20_000, 20_000, 20_000]))
   s = processAction(s, 'claude', 'raise', 600)
-  assert.ok(likelyRange(s, s.players[0]) < 0.3)
-  assert.equal(likelyRange(s, s.players[2]), 1)
+  const width = Object.fromEntries(readSpot(s, 'chatgpt').advice.reads.map(r => [r.id, r.width]))
+  assert.ok(width.claude < 0.5 && width.gemini > 0.95, JSON.stringify(width))
 })
 
 test('replies are parsed from messy output', () => {
@@ -142,7 +141,7 @@ test('replies always become legal moves', () => {
 test('an outage never folds aces or calls off a stack with junk', () => {
   let s = dealHoleCards(table([20_000, 20_000]))
   s = processAction(s, 'claude', 'raise', 20_000)
-  const as = (h: string) => autoAction(readSpot({ ...s, players: [s.players[0], { ...s.players[1], cards: cards(h) }] }, 'chatgpt'), 200)
+  const as = (h: string) => autoAction(readSpot({ ...s, players: [s.players[0], { ...s.players[1], cards: cards(h) }] }, 'chatgpt')).action
   assert.equal(as('As Ah'), 'call')
   assert.equal(as('7s 2h'), 'fold')
 })
