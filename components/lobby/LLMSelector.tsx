@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import type { AIModel } from '@/types/poker'
 import { AI_META, AI_META_LIST } from '@/lib/aiMeta'
 import { ModelLogo } from '@/components/lobby/ModelLogo'
+import { maxAIsFor } from '@/components/lobby/lobbySetup'
 import { PROVIDERS, OPENROUTER_KEYS_URL, type ProviderId, type ProviderConfigDTO, type KeyVia } from '@/lib/aiProviders/catalog'
 
 export { ModelLogo }
@@ -528,17 +529,36 @@ function ConfigPanel({
 interface Props {
   selected: AIModel[]
   onChange: (models: AIModel[]) => void
+  onFull: () => void
   watchOnly?: boolean
 }
 
 const SHORT_LIST = 6
 
-export const LLMSelector = memo(function LLMSelector({ selected, onChange, watchOnly = false }: Props) {
+const customIn = (configs: ProviderConfigDTO[]) =>
+  configs.filter(c => c.provider === 'custom').sort((a, b) => a.slot - b.slot)
+
+function configIn(configs: ProviderConfigDTO[], id: AIModel): ProviderConfigDTO | undefined {
+  if (id !== 'custom') return configs.find(c => c.provider === id)
+  const own = customIn(configs)
+  return own.find(c => c.isActive) ?? own[0]
+}
+
+function readyIn(configs: ProviderConfigDTO[], id: AIModel): boolean {
+  const cfg = configIn(configs, id)
+  if (!cfg || !cfg.model || cfg.status === 'invalid') return false
+  return id !== 'custom' || Boolean(cfg.baseUrl && cfg.isActive)
+}
+
+export const LLMSelector = memo(function LLMSelector({ selected, onChange, onFull, watchOnly = false }: Props) {
   const [configs, setConfigs] = useState<ProviderConfigDTO[]>([])
   const [expanded, setExpanded] = useState<AIModel | null>(null)
   const [showAll, setShowAll] = useState(false)
   const [connected, setConnected] = useState<ReadonlySet<string>>(new Set())
   const containerRef = useRef<HTMLDivElement>(null)
+  const maxAIs = maxAIsFor(watchOnly)
+  const seatsRef = useRef({ selected, maxAIs, onChange })
+  useEffect(() => { seatsRef.current = { selected, maxAIs, onChange } }, [selected, maxAIs, onChange])
 
   useEffect(() => {
     if (!expanded) return
@@ -555,11 +575,15 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, watch
   useEffect(() => {
     let cancelled = false
     fetch('/api/settings/providers')
-      .then(r => r.ok ? r.json() : { configs: [] })
-      .then((data: { configs?: ProviderConfigDTO[] }) => {
-        if (cancelled) return
-        setConfigs(data.configs ?? [])
-        setConnected(new Set((data.configs ?? []).map(c => c.provider)))
+      .then(r => r.ok ? r.json() : null)
+      .then((data: { configs?: ProviderConfigDTO[] } | null) => {
+        if (cancelled || !data) return
+        const loaded = data.configs ?? []
+        setConfigs(loaded)
+        setConnected(new Set(loaded.map(c => c.provider)))
+        const picked = seatsRef.current.selected
+        const usable = picked.filter(id => readyIn(loaded, id))
+        if (usable.length < picked.length) seatsRef.current.onChange(usable)
       })
       .catch(() => { })
     return () => { cancelled = true }
@@ -577,27 +601,10 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, watch
   const removeCustomSlot = (slot: number) =>
     setConfigs(prev => prev.filter(x => !(x.provider === 'custom' && x.slot === slot)))
 
-  const customCfgs = configs
-    .filter(c => c.provider === 'custom')
-    .sort((a, b) => a.slot - b.slot)
-
-  const cfgFor = (id: AIModel): ProviderConfigDTO | undefined =>
-    id === 'custom'
-      ? (customCfgs.find(c => c.isActive) ?? customCfgs[0])
-      : configs.find(c => c.provider === id)
-
-  const isReady = (id: AIModel) => {
-    const cfg = cfgFor(id)
-    if (!cfg || !cfg.model || cfg.status === 'invalid') return false
-    if (id === 'custom' && (!cfg.baseUrl || !cfg.isActive)) return false
-    return true
-  }
-
-  const maxAIs = watchOnly ? 6 : 5
+  const customCfgs = customIn(configs)
+  const cfgFor = (id: AIModel) => configIn(configs, id)
+  const isReady = (id: AIModel) => readyIn(configs, id)
   const atCapacity = selected.length >= maxAIs
-
-  const seatsRef = useRef({ selected, maxAIs })
-  useEffect(() => { seatsRef.current = { selected, maxAIs } }, [selected, maxAIs])
 
   const seatIfUnseated = (id: AIModel): boolean => {
     const seats = seatsRef.current
@@ -617,7 +624,7 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, watch
       onChange(selected.filter(m => m !== id))
       if (expanded === id) setExpanded(null)
     } else if (atCapacity) {
-      return
+      onFull()
     } else if (!isReady(id)) {
       setExpanded(id)
     } else {
@@ -640,6 +647,7 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, watch
         {ordered.filter((m, i) => isShown(m.id, i)).map(m => {
           const active = selected.includes(m.id)
           const isOpen = expanded === m.id
+          const blocked = atCapacity && !active
           const cfg = cfgFor(m.id)
           const status = keyStatus(cfg)
           const isCustom = m.id === 'custom'
@@ -660,9 +668,10 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, watch
                   type="button"
                   role="checkbox"
                   aria-checked={active}
+                  aria-disabled={blocked || undefined}
                   aria-label={`${displayName}, ${isReady(m.id) ? modelName(m.id, cfg) : 'needs an API key'}`}
                   onClick={() => toggle(m.id)}
-                  className="flex min-w-0 flex-1 items-center gap-3.5 py-3 pl-3 text-left"
+                  className={`flex min-w-0 flex-1 items-center gap-3.5 py-3 pl-3 text-left transition-opacity duration-200 ${blocked ? 'opacity-[.68]' : ''}`}
                 >
                   <Logo id={m.id} active={active} />
                   <span className="min-w-0 flex-1">
@@ -735,12 +744,6 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, watch
         </button>
       )}
 
-      {watchOnly && selected.length < 2 && (
-        <p className="font-game font-semibold text-[13px] text-amber-300 text-center mt-2">Pick at least 2 AI players to watch</p>
-      )}
-      {!watchOnly && selected.length === 0 && (
-        <p className="font-game font-semibold text-[13px] text-red-300 text-center mt-2">Pick at least one AI player</p>
-      )}
     </div>
   )
 })

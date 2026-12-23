@@ -248,11 +248,17 @@ export function GameOverModal({ players, playerId, aiReflections }: Props) {
           )}
 
           <button
-            onClick={() => router.push('/')}
+            onClick={() => router.push('/?play=1')}
             className="w-full h-12 rounded-xl font-pixel text-[10px] tracking-[2px] text-[#1a0a2e] transition active:scale-[0.98] hover:brightness-110 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]"
             style={{ background: 'linear-gradient(180deg, #FFD700 0%, #F0A500 50%, #E08900 100%)' }}
           >
-            RETURN TO LOBBY
+            PLAY AGAIN
+          </button>
+          <button
+            onClick={() => router.push('/')}
+            className="w-full h-11 rounded-xl border border-white/25 font-game text-[14px] font-semibold text-white/90 transition-colors hover:border-white/50 hover:text-white"
+          >
+            Home
           </button>
         </div>
       </div>

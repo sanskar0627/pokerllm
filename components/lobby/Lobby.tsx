@@ -4,13 +4,14 @@ import { Avatar } from '@/components/Avatar'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useSession, signOut } from 'next-auth/react'
 import { useSocket } from '@/hooks/useSocket'
+import { useLiveGames } from '@/hooks/useLiveGames'
 import { LLMSelector } from '@/components/lobby/LLMSelector'
 import { AssetPreloader } from '@/components/game/AssetPreloader'
 import { GameModeToggle } from '@/components/lobby/GameModeToggle'
 import { PlayerSetup } from '@/components/lobby/PlayerSetup'
-import type { AIModel, CreateGameOptions } from '@/types/poker'
-
-export type LobbySetup = Omit<CreateGameOptions, 'humanPlayerName'>
+import { GameList, ResumeGames } from '@/components/lobby/ResumeGames'
+import { maxAIsFor, minAIsFor, saveSetup, type LobbySetup } from '@/components/lobby/lobbySetup'
+import { GAME_LIMIT_ERROR, NETWORK_LIMIT_ERROR, type AIModel, type CreateGameOptions } from '@/types/poker'
 
 interface Props {
   setup:         LobbySetup
@@ -20,7 +21,8 @@ interface Props {
 
 export function Lobby({ setup, onSetupChange, onBack }: Props) {
   const { data: session } = useSession()
-  const { socket, gameId, error: socketError } = useSocket()
+  const { socket, connected, gameId, error: socketError, clearError } = useSocket({ keepErrors: true })
+  const { games, refresh, endGame } = useLiveGames(socket)
   const { selectedAIs, watchOnly, startingStack, smallBlind, bigBlind } = setup
 
   const [creating, setCreating] = useState(false)
@@ -40,11 +42,38 @@ export function Lobby({ setup, onSetupChange, onBack }: Props) {
     }
   }, [socketError, creating])
 
-  const minAIs = watchOnly ? 2 : 1
-  const canStart = socket && selectedAIs.length >= minAIs && !creating
+  useEffect(() => { saveSetup(setup) }, [setup])
+
+  const atLimit = socketError === GAME_LIMIT_ERROR || socketError === NETWORK_LIMIT_ERROR
+  useEffect(() => { if (atLimit) refresh() }, [atLimit, refresh])
+
+  const [fullNote, setFullNote] = useState(0)
+  useEffect(() => {
+    if (!fullNote) return
+    const t = setTimeout(() => setFullNote(0), 4000)
+    return () => clearTimeout(t)
+  }, [fullNote])
+  const showFull = useCallback(() => setFullNote(n => n + 1), [])
+
+  const aiListRef = useRef<HTMLDivElement>(null)
+  const minAIs = minAIsFor(watchOnly)
+  const tooFew = selectedAIs.length < minAIs
+  const canStart = !!socket && connected && !tooFew && !creating
+  const startLabel = creating ? 'CREATING...'
+    : tooFew ? `PICK AT LEAST ${minAIs} AI${minAIs > 1 ? 's' : ''}`
+    : !connected ? 'CONNECTING...'
+    : watchOnly ? 'START WATCHING' : 'START GAME'
+
+  async function handleEnd(id: string) {
+    const ended = await endGame(id)
+    if (ended && atLimit) clearError()
+    return ended
+  }
 
   function handleCreate() {
+    if (tooFew) aiListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     if (!canStart || creatingRef.current) return
+    clearError()
     creatingRef.current = true
     setCreating(true)
 
@@ -65,7 +94,10 @@ export function Lobby({ setup, onSetupChange, onBack }: Props) {
   }
 
   const setSelectedAIs = useCallback(
-    (models: AIModel[]) => onSetupChange(prev => ({ ...prev, selectedAIs: models })),
+    (models: AIModel[]) => {
+      setFullNote(0)
+      onSetupChange(prev => ({ ...prev, selectedAIs: models }))
+    },
     [onSetupChange],
   )
 
@@ -118,6 +150,10 @@ export function Lobby({ setup, onSetupChange, onBack }: Props) {
             </div>
           </div>
 
+          {games.length > 0 && !atLimit && (
+            <div className="mb-4 sm:mb-5"><ResumeGames games={games} onEnd={handleEnd} /></div>
+          )}
+
           <div className="relative panel-glass rounded-2xl p-4 sm:p-8 ">
             <div
               className="absolute inset-[5px] rounded-[12px] pointer-events-none"
@@ -130,7 +166,7 @@ export function Lobby({ setup, onSetupChange, onBack }: Props) {
                 onChange={(w) => onSetupChange(prev => ({
                   ...prev,
                   watchOnly: w,
-                  selectedAIs: prev.selectedAIs.slice(0, w ? 6 : 5),
+                  selectedAIs: prev.selectedAIs.slice(0, maxAIsFor(w)),
                 }))}
               />
 
@@ -141,35 +177,53 @@ export function Lobby({ setup, onSetupChange, onBack }: Props) {
                 onStackChange={handleStackChange}
               />
 
-              <LLMSelector selected={selectedAIs} onChange={setSelectedAIs} watchOnly={watchOnly} />
+              <div ref={aiListRef} className="scroll-mt-4">
+                <LLMSelector selected={selectedAIs} onChange={setSelectedAIs} onFull={showFull} watchOnly={watchOnly} />
+              </div>
 
-              {socketError && (
-                <div role="alert" className="bg-red-500/10 border border-red-500/35 rounded-xl px-4 py-2.5 text-center">
-                  <p className="font-game font-semibold text-[14px] text-red-200">{socketError}</p>
-                </div>
-              )}
-
-              <button
-                onClick={handleCreate}
-                disabled={!canStart}
-                className={`group ${canStart ? 'sticky group-has-data-config-open/setup:relative' : 'relative'} bottom-3 group-has-data-config-open/setup:bottom-0 z-20 block w-full py-4.5 rounded-xl font-pixel text-[12px] tracking-[2px] transition-all duration-200 active:scale-[0.98] overflow-hidden
-                  ${!canStart
-                    ? 'bg-[#1b1430] text-white/60 cursor-not-allowed border border-white/15'
-                    : 'text-[#1a0a2e] hover:-translate-y-0.5'
-                  }`}
-                style={canStart ? {
-                  background: 'linear-gradient(135deg, #FFE27A 0%, #FFD700 45%, #C49630 100%)',
-                  boxShadow: '0 0 20px 10px rgba(14,10,30,0.85), inset 0 1px 0 rgba(255,255,255,0.32)',
-                } : undefined}
-              >
-                {canStart && (
-                  <span className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 ease-out
-                                   bg-gradient-to-r from-transparent via-white/30 to-transparent pointer-events-none" />
+              <div className="sticky bottom-3 group-has-data-config-open/setup:relative group-has-data-config-open/setup:bottom-0 z-20 space-y-2.5">
+                {fullNote > 0 && !socketError && (
+                  <p key={fullNote} role="status" className="rounded-xl border border-[#FFD700]/60 bg-[#241a3a] px-4 py-2.5 text-center font-game text-[14px] font-semibold text-[#FFE27A] shadow-[0_8px_28px_rgba(0,0,0,0.6)]">
+                    Table full. Remove one first.
+                  </p>
                 )}
-                <span className="relative">
-                  {creating ? 'CREATING...' : watchOnly ? 'START WATCHING' : 'START GAME'}
-                </span>
-              </button>
+
+                {socketError && (
+                  <div role="alert" className="rounded-xl border border-red-400/60 bg-[#2a1226] px-4 py-2 shadow-[0_8px_28px_rgba(0,0,0,0.6)]">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="py-1 text-left font-game text-[14px] font-semibold text-red-100">{socketError}</p>
+                      <button
+                        type="button" aria-label="Dismiss message" onClick={clearError}
+                        className="-mr-2 grid h-10 w-10 shrink-0 place-items-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white transition-colors"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M5 5l14 14M19 5 5 19" /></svg>
+                      </button>
+                    </div>
+                    {atLimit && games.length > 0 && <GameList games={games} onEnd={handleEnd} />}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleCreate}
+                  aria-disabled={!canStart}
+                  className={`group relative block w-full py-4.5 rounded-xl font-pixel text-[12px] tracking-[2px] transition-all duration-200 active:scale-[0.98] overflow-hidden
+                    ${!canStart
+                      ? `bg-[#241a3a] text-white/85 border border-[#FFD700]/40 ${tooFew ? '' : 'cursor-not-allowed'}`
+                      : 'text-[#1a0a2e] hover:-translate-y-0.5'
+                    }`}
+                  style={canStart ? {
+                    background: 'linear-gradient(135deg, #FFE27A 0%, #FFD700 45%, #C49630 100%)',
+                    boxShadow: '0 0 20px 10px rgba(14,10,30,0.85), inset 0 1px 0 rgba(255,255,255,0.32)',
+                  } : { boxShadow: '0 0 20px 10px rgba(14,10,30,0.85)' }}
+                >
+                  {canStart && (
+                    <span className="absolute inset-0 -translate-x-full group-hover:translate-x-full transition-transform duration-700 ease-out
+                                     bg-gradient-to-r from-transparent via-white/30 to-transparent pointer-events-none" />
+                  )}
+                  <span className="relative">{startLabel}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -1,16 +1,26 @@
 'use client'
 
-import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { use, useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import dynamic from 'next/dynamic'
 import { useSession, signOut } from 'next-auth/react'
 import { AI_META_LIST } from '@/lib/aiMeta'
 import { Avatar } from '@/components/Avatar'
-import type { LobbySetup } from '@/components/lobby/Lobby'
+import { loadSetup, type LobbySetup } from '@/components/lobby/lobbySetup'
 
 const loadLobby = () => import('@/components/lobby/Lobby').then(m => m.Lobby)
-const Lobby = dynamic(loadLobby)
+const Lobby = dynamic(loadLobby, { loading: LobbyBackdrop })
+const HomeResume = dynamic(() => import('@/components/lobby/HomeResume').then(m => m.HomeResume), { ssr: false })
 
 type Screen = 'home' | 'lobby'
+
+function LobbyBackdrop() {
+  return (
+    <main className="relative min-h-screen overflow-hidden bg-[#0e0a1e]" aria-busy="true">
+      <img src="/images/lobby-bg.webp" alt="" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" />
+      <div className="absolute inset-0 bg-black/50" />
+    </main>
+  )
+}
 
 function FallingCards() {
   const cards = [
@@ -140,23 +150,26 @@ function CyclingAIText() {
   )
 }
 
-export default function HomePage() {
+interface HomeProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>
+}
+
+export default function HomePage({ searchParams }: HomeProps) {
+  const { play } = use(searchParams)
   const { data: session, status } = useSession()
 
-  const [screen, setScreen] = useState<Screen>('home')
+  const [screen, setScreen] = useState<Screen>(play === '1' ? 'lobby' : 'home')
   const [transitioning, setTransitioning] = useState(false)
   const [transitionVisible, setTransitionVisible] = useState(false)
 
-  const [setup, setSetup] = useState<LobbySetup>({
-    selectedAIs:   [],
-    watchOnly:     false,
-    startingStack: 10_000,
-    smallBlind:    100,
-    bigBlind:      200,
-  })
+  const [setup, setSetup] = useState<LobbySetup>(loadSetup)
 
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
   useEffect(() => () => timersRef.current.forEach(clearTimeout), [])
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('play')) window.history.replaceState(window.history.state, '', '/')
+  }, [])
 
   useEffect(() => {
     if (session) loadLobby().catch(() => {})
@@ -172,9 +185,11 @@ export default function HomePage() {
     ]
   }
 
-  if (screen === 'home') {
+  if (screen === 'lobby' && status === 'loading' && !session) return <LobbyBackdrop />
+
+  if (screen === 'home' || !session) {
     return (
-      <main className="relative min-h-screen overflow-hidden flex items-center justify-center">
+      <main className="group/home relative min-h-screen overflow-hidden flex items-center justify-center">
         <picture>
           <source media="(min-width: 1024px)" srcSet="/images/home-bg-desktop.webp" />
           <img
@@ -221,13 +236,13 @@ export default function HomePage() {
         <div className="relative z-10 flex flex-col items-center justify-center gap-6 sm:gap-8 px-4">
 
           <div className="flex flex-col items-center select-none">
-            <div className="flex items-center gap-3 mb-4 mt-2 lg:mt-16 opacity-0 animate-fade-up" style={{ animationDelay: '0.05s', animationFillMode: 'forwards' }}>
+            <div className="flex items-center gap-3 mb-4 mt-2 lg:mt-3 lg:mb-0 lg:order-2 opacity-0 animate-fade-up" style={{ animationDelay: '0.05s', animationFillMode: 'forwards' }}>
               <div className="w-8 sm:w-12 h-px bg-gradient-to-r from-transparent to-[#FFD700]/60" />
               <span className="font-game text-[10px] sm:text-[11px] tracking-[6px] text-[#FFD700]/85 uppercase">Texas Hold&apos;em</span>
               <div className="w-8 sm:w-12 h-px bg-gradient-to-l from-transparent to-[#FFD700]/60" />
             </div>
 
-            <h1 className="flex items-baseline justify-center gap-2 sm:gap-3 select-none">
+            <h1 className="flex items-baseline justify-center gap-2 sm:gap-3 select-none lg:mt-[126px]">
               <span className="font-pixel text-[36px] sm:text-[52px] md:text-[60px] text-transparent bg-clip-text bg-gradient-to-b from-[#FFD700] via-[#F4B400] to-[#B8860B] tracking-[3px] sm:tracking-[5px] drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]">
                 POKER
               </span>
@@ -236,7 +251,7 @@ export default function HomePage() {
               </span>
             </h1>
 
-            <p className="font-game text-[13px] sm:text-[15px] text-white/85 tracking-[1px] mt-3 opacity-0 animate-fade-up" style={{ animationDelay: '0.15s', animationFillMode: 'forwards' }}>
+            <p className="font-game text-[13px] sm:text-[15px] text-white/85 tracking-[1px] mt-3 lg:order-3 opacity-0 animate-fade-up" style={{ animationDelay: '0.15s', animationFillMode: 'forwards' }}>
               Play. Bluff. Outsmart the machines.
             </p>
           </div>
@@ -312,8 +327,12 @@ export default function HomePage() {
             </>
           )}
 
-          <CyclingAIText />
+          <div className="[@media(max-height:779px)]:group-has-data-live-game/home:invisible">
+            <CyclingAIText />
+          </div>
         </div>
+
+        {session && !transitioning && <HomeResume />}
 
         {transitioning && (
           <div
