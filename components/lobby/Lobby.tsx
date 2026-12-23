@@ -1,5 +1,6 @@
 'use client'
 
+import { Avatar } from '@/components/Avatar'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useSession, signOut } from 'next-auth/react'
 import { useSocket } from '@/hooks/useSocket'
@@ -106,13 +107,7 @@ export function Lobby({ setup, onSetupChange, onBack }: Props) {
                 title="Profile"
                 aria-label="Profile"
               >
-                {session?.user?.image ? (
-                  <img src={session.user.image} alt="" className="w-full h-full rounded-full object-cover" />
-                ) : (
-                  <span className="font-pixel text-[7px] sm:text-[8px] text-[#FFD700]">
-                    {(session?.user?.name ?? session?.user?.email)?.[0]?.toUpperCase() ?? '?'}
-                  </span>
-                )}
+                <Avatar src={session?.user?.image} name={session?.user?.name ?? session?.user?.email} className="text-[8px]" />
               </a>
               <button
                 onClick={() => signOut({ callbackUrl: '/login' })}

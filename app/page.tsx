@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'reac
 import dynamic from 'next/dynamic'
 import { useSession, signOut } from 'next-auth/react'
 import { AI_META_LIST } from '@/lib/aiMeta'
+import { Avatar } from '@/components/Avatar'
 import type { LobbySetup } from '@/components/lobby/Lobby'
 
 const loadLobby = () => import('@/components/lobby/Lobby').then(m => m.Lobby)
@@ -166,8 +167,8 @@ export default function HomePage() {
     setTransitionVisible(true)
     new Image().src = '/images/lobby-bg.webp'
     timersRef.current = [
-      setTimeout(() => { setScreen('lobby'); setTransitionVisible(false) }, 1800),
-      setTimeout(() => setTransitioning(false), 2100),
+      setTimeout(() => { setScreen('lobby'); setTransitionVisible(false) }, 850),
+      setTimeout(() => setTransitioning(false), 1150),
     ]
   }
 
@@ -263,13 +264,7 @@ export default function HomePage() {
                   className="flex items-center gap-2 group touch-manipulation relative z-20"
                 >
                   <div className="w-7 h-7 rounded-full bg-[#FFD700]/10 border border-[#FFD700]/30 flex items-center justify-center shrink-0 group-hover:border-[#FFD700]/60 transition-colors overflow-hidden">
-                    {session.user?.image ? (
-                      <img src={session.user.image} alt="" className="w-full h-full rounded-full object-cover" />
-                    ) : (
-                      <span className="font-pixel text-[8px] text-[#FFD700]">
-                        {(session.user?.name ?? session.user?.email)?.[0]?.toUpperCase() ?? '?'}
-                      </span>
-                    )}
+                    <Avatar src={session.user?.image} name={session.user?.name ?? session.user?.email} className="text-[8px]" />
                   </div>
                   <span className="font-game text-[12px] text-white/80 group-hover:text-white transition-colors">
                     {session.user?.name || session.user?.email}
@@ -328,7 +323,7 @@ export default function HomePage() {
           >
             <div
               className="absolute left-0 right-0 top-[15%] sm:top-[20%] flex flex-col items-center z-20"
-              style={{ animation: 'logoFadeIn 0.6s 0.3s ease-out forwards', opacity: 0 }}
+              style={{ animation: 'logoFadeIn 0.35s 0.05s ease-out forwards', opacity: 0 }}
             >
               <div className="flex items-center gap-2 mb-3">
                 <div className="w-8 sm:w-12 h-px bg-gradient-to-r from-transparent to-[#FFD700]/60" />
@@ -345,10 +340,10 @@ export default function HomePage() {
               <div className="relative" style={{ width: 'clamp(280px, 60vw, 560px)', height: 'clamp(120px, 25vw, 200px)' }}>
                 {[
                   { src: '/images/cards/A_spades.webp',  xPct: -42, y: 12,  rot: -20, delay: '0s' },
-                  { src: '/images/cards/K_hearts.webp',   xPct: -21, y: -4,  rot: -10, delay: '0.08s' },
-                  { src: '/images/cards/Q_diamonds.webp', xPct: 0,   y: -10, rot: 0,   delay: '0.16s' },
-                  { src: '/images/cards/J_clubs.webp',    xPct: 21,  y: -4,  rot: 10,  delay: '0.24s' },
-                  { src: '/images/cards/A_hearts.webp',   xPct: 42,  y: 12,  rot: 20,  delay: '0.32s' },
+                  { src: '/images/cards/K_hearts.webp',   xPct: -21, y: -4,  rot: -10, delay: '0.04s' },
+                  { src: '/images/cards/Q_diamonds.webp', xPct: 0,   y: -10, rot: 0,   delay: '0.08s' },
+                  { src: '/images/cards/J_clubs.webp',    xPct: 21,  y: -4,  rot: 10,  delay: '0.12s' },
+                  { src: '/images/cards/A_hearts.webp',   xPct: 42,  y: 12,  rot: 20,  delay: '0.16s' },
                 ].map((card, i) => (
                   <img
                     key={i}
@@ -358,7 +353,7 @@ export default function HomePage() {
                     style={{
                       left: `calc(50% + ${card.xPct}%)`,
                       top: '50%',
-                      animation: `cardFanIn 0.5s ${card.delay} ease-out forwards`,
+                      animation: `cardFanIn 0.4s ${card.delay} ease-out forwards`,
                       opacity: 0,
                       filter: 'drop-shadow(0 8px 24px rgba(0,0,0,0.7))',
                       '--card-y': `${card.y}px`,
@@ -390,7 +385,7 @@ export default function HomePage() {
                     top: card.top,
                     opacity: 0,
                     transform: `rotate(${card.rot}deg) scale(${card.scale})`,
-                    animation: `bgCardFloat 0.6s ${card.delay} ease-out forwards`,
+                    animation: `bgCardFloat 0.45s ${card.delay} ease-out forwards`,
                   }}
                   draggable={false}
                 />
@@ -400,7 +395,7 @@ export default function HomePage() {
             <div
               className="absolute inset-0 z-30"
               style={{
-                animation: 'goldFlash 0.3s 1.2s ease-in-out forwards',
+                animation: 'goldFlash 0.3s 0.55s ease-in-out forwards',
                 opacity: 0,
                 background: 'radial-gradient(circle, rgba(255,215,0,0.3) 0%, rgba(255,215,0,0.08) 40%, transparent 70%)',
               }}
@@ -413,7 +408,7 @@ export default function HomePage() {
                 width: 'clamp(120px, 30vw, 250px)',
                 height: '2px',
                 background: 'linear-gradient(90deg, transparent, rgba(255,215,0,0.5), transparent)',
-                animation: 'logoFadeIn 0.5s 0.6s ease-out forwards',
+                animation: 'logoFadeIn 0.35s 0.2s ease-out forwards',
                 opacity: 0,
               }}
             />

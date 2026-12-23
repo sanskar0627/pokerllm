@@ -1,5 +1,6 @@
 'use client'
 
+import { Avatar } from '@/components/Avatar'
 import { useState, useEffect } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
@@ -322,13 +323,7 @@ export default function ProfilePage() {
           <div className="panel-glass rounded-xl p-3 sm:p-6 mb-3 sm:mb-6 animate-fade-up">
             <div className="flex items-center gap-3 sm:gap-4">
               <div className="w-11 h-11 sm:w-16 sm:h-16 rounded-full bg-[#FFD700]/10 border-2 border-[#FFD700]/30 flex items-center justify-center shrink-0 shadow-[0_0_16px_rgba(255,215,0,0.15)] overflow-hidden">
-                {user.image ? (
-                  <img src={user.image} alt="" className="w-full h-full rounded-full object-cover" />
-                ) : (
-                  <span className="font-pixel text-[12px] sm:text-[18px] text-[#FFD700]">
-                    {(user.name ?? user.email)?.[0]?.toUpperCase() ?? '?'}
-                  </span>
-                )}
+                <Avatar src={user.image} name={user.name ?? user.email} className="text-[12px] sm:text-[18px]" />
               </div>
               <div className="flex flex-col gap-0.5 min-w-0">
                 <h2 className="font-pixel text-[9px] sm:text-[13px] text-white tracking-[1px] truncate">
@@ -524,11 +519,7 @@ export default function ProfilePage() {
                         </span>
                         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                           <div className="w-5 h-5 sm:w-7 sm:h-7 rounded-full bg-white/10 border border-white/15 flex items-center justify-center shrink-0 overflow-hidden">
-                            {entry.image ? (
-                              <img src={entry.image} alt="" className="w-full h-full object-cover" />
-                            ) : (
-                              <span className="font-game font-semibold text-[11px] sm:text-[12px] text-white/70">{entry.name[0]?.toUpperCase()}</span>
-                            )}
+                            <Avatar src={entry.image} name={entry.name} className="text-[8px]" />
                           </div>
                           <span className={`font-game font-semibold text-[11px] sm:text-[12px] tracking-wide truncate ${isYou ? 'text-[#FFD700]' : 'text-white/70'}`}>
                             {entry.name.toUpperCase()}{isYou ? ' (YOU)' : ''}

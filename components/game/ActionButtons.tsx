@@ -132,6 +132,7 @@ export function ActionButtons({ gameState, playerId, connected, onAction, onLeav
     <ActionBar
       key={`${gameState.roundNumber}-${gameState.phase}-${gameState.log.length}`}
       gameState={gameState}
+      playerId={playerId}
       legal={getLegalActions(gameState, playerId)}
       stack={player.stack}
       connected={connected}
@@ -140,11 +141,11 @@ export function ActionButtons({ gameState, playerId, connected, onAction, onLeav
   )
 }
 
-const CONFIRM_MS = 4000
-const BOUNCE_MS  = 250
+const BOUNCE_MS = 350
 
-function ActionBar({ gameState, legal, stack, connected, onAction }: {
+function ActionBar({ gameState, playerId, legal, stack, connected, onAction }: {
   gameState: ClientGameState
+  playerId:  string
   legal:     LegalActions
   stack:     number
   connected: boolean
@@ -159,12 +160,6 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
     const t = setTimeout(() => setSent(false), 1500)
     return () => clearTimeout(t)
   }, [sent])
-
-  useEffect(() => {
-    if (!armedAt) return
-    const t = setTimeout(() => setArmedAt(0), CONFIRM_MS)
-    return () => clearTimeout(t)
-  }, [armedAt])
 
   const { callAmount, canCheck, canCall, canRaise, maxRaiseTo } = legal
   const allInIsCall = !canRaise && canCall && callAmount >= stack
@@ -211,7 +206,7 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
 
   return (
     <>
-      <div className={`flex gap-1.5 sm:gap-4 w-full max-w-2xl mx-auto ${showRaise ? 'invisible' : ''}`}>
+      <div className={`flex gap-1.5 sm:gap-4 w-full max-w-2xl mx-auto ${showRaise || armedAt ? 'invisible' : ''}`}>
         <ImageButton name="fold" label="Fold" shortcut="F" onClick={fold} disabled={locked}>FOLD</ImageButton>
 
         <ImageButton
@@ -230,19 +225,23 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
 
         <ImageButton
           name="allin"
-          label={armedAt ? `All in: press again to bet ${stack.toLocaleString()}` : 'All in'}
+          label="All in"
           shortcut="A"
           onClick={allIn}
           disabled={!canAllIn}
-        >
-          {armedAt > 0 && (
-            <span className="absolute inset-0 flex flex-col items-center justify-center rounded-[inherit] border-2 border-[#FFD700] bg-[#7a1020] text-[#FFD700] animate-fade-up">
-              <span>CONFIRM</span><span>{stack.toLocaleString()}</span>
-            </span>
-          )}
-        </ImageButton>
+        />
       </div>
-      <p className="sr-only" role="status">{armedAt ? `Press all in again to bet all ${stack.toLocaleString()} chips` : ''}</p>
+
+      {armedAt > 0 && (
+        <AllInPanel
+          stack={stack}
+          isCall={allInIsCall}
+          covered={gameState.players.some(p => p.id !== playerId && !p.folded && p.isActive && p.stack + p.bet >= stack + (gameState.players.find(q => q.id === playerId)?.bet ?? 0))}
+          disabled={locked}
+          onConfirm={allIn}
+          onCancel={() => setArmedAt(0)}
+        />
+      )}
 
       {showRaise && canRaise && (
         <RaisePanel
@@ -255,6 +254,52 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
         />
       )}
     </>
+  )
+}
+
+function AllInPanel({ stack, isCall, covered, disabled, onConfirm, onCancel }: {
+  stack:     number
+  isCall:    boolean
+  covered:   boolean
+  disabled:  boolean
+  onConfirm: () => void
+  onCancel:  () => void
+}) {
+  return (
+    <div
+      role="alertdialog"
+      aria-label={`Go all in with ${stack.toLocaleString()} chips?`}
+      className="absolute z-20 inset-x-0 bottom-0 mx-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-[#FFD700]/45 bg-[#140a24] shadow-[0_-10px_40px_rgba(0,0,0,0.75)] animate-fade-up"
+    >
+      <div className="absolute inset-y-0 left-0 w-1/2 bg-[radial-gradient(circle_at_0%_50%,rgba(168,85,247,0.28),transparent_70%)] pointer-events-none" />
+      <div className="relative flex flex-wrap sm:flex-nowrap items-center gap-x-4 gap-y-2.5 p-3 sm:py-3 sm:px-5">
+        <img src="/images/coin.png" alt="" className="hidden sm:block w-10 h-10 object-contain shrink-0" draggable={false} />
+        <div className="min-w-0 flex-1 basis-full sm:basis-auto">
+          <p className="font-game font-bold text-[16px] sm:text-[18px] leading-tight text-white">
+            {isCall ? 'Call with everything?' : 'Push all your chips in?'}
+          </p>
+          <p className="font-game text-[13px] leading-snug text-white/75">
+            {covered ? 'Lose this hand and you are out of the game.' : 'You have the most chips, so you stay in even if you lose.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="flex-1 sm:flex-none h-12 px-5 rounded-xl border border-white/25 bg-white/[0.06] font-game font-bold text-[14px] text-white hover:bg-white/[0.12] active:scale-95 transition"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          autoFocus
+          disabled={disabled}
+          onClick={onConfirm}
+          className="flex-[2] sm:flex-none h-12 px-6 rounded-xl font-game font-bold text-[15px] text-white tabular-nums whitespace-nowrap bg-gradient-to-b from-[#a94bf0] to-[#7420bd] border border-[#d9a6ff]/60 shadow-[0_4px_18px_rgba(148,60,230,0.45),inset_0_1px_0_rgba(255,255,255,0.3)] hover:brightness-110 active:scale-95 transition disabled:opacity-50"
+        >
+          All in {stack.toLocaleString()}
+        </button>
+      </div>
+    </div>
   )
 }
 

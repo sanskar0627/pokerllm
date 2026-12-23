@@ -1,5 +1,6 @@
 'use client'
 
+import { Avatar } from '@/components/Avatar'
 import { use, useEffect, useState, useRef, useCallback } from 'react'
 import { useSession }               from 'next-auth/react'
 import Link                         from 'next/link'
@@ -81,7 +82,7 @@ export default function GamePage({ params }: Props) {
   const handleSendChat = useCallback((msg: string) => sendChat(gameId, msg, senderName), [sendChat, gameId, senderName])
 
   const watchOnly = gameState?.watchOnly ?? false
-  const [autoDeal, toggleAutoDeal] = useStoredFlag(watchOnly ? 'pokerllm:auto-deal:watch' : 'pokerllm:auto-deal:play', false)
+  const [autoDeal, toggleAutoDeal] = useStoredFlag(watchOnly ? 'pokerllm:auto-deal:watch' : 'pokerllm:auto-deal:play', true)
   const handleNextRound = useCallback(() => nextRound(gameId), [nextRound, gameId])
 
   function handleLeave() {
@@ -189,13 +190,7 @@ export default function GamePage({ params }: Props) {
                   title="Profile"
                   aria-label="Profile"
                 >
-                  {session?.user?.image ? (
-                    <img src={session.user.image} alt="" className="w-full h-full rounded-full object-cover" />
-                  ) : (
-                    <span className="font-pixel text-[10px] text-[#FFD700]">
-                      {(session?.user?.name ?? session?.user?.email)?.[0]?.toUpperCase() ?? '?'}
-                    </span>
-                  )}
+                  <Avatar src={session?.user?.image} name={session?.user?.name ?? session?.user?.email} className="text-[10px]" />
                 </Link>
               </div>
               <div className="contents lg:hidden">
@@ -263,7 +258,7 @@ export default function GamePage({ params }: Props) {
         </div>
       </div>
 
-      <div aria-live="polite" className="fixed z-50 top-[58px] sm:top-[66px] inset-x-2 sm:left-auto sm:right-4 sm:w-[340px] flex flex-col gap-2 pointer-events-none">
+      <div aria-live="polite" className="fixed z-50 top-[58px] sm:top-[66px] inset-x-2 sm:right-auto sm:left-4 sm:w-[260px] flex flex-col gap-2 pointer-events-none">
         {!connected && <Notice title="Connection lost" text={error && !error.startsWith('Connection error') ? error : 'Reconnecting. Your seat and chips are safe.'} />}
         {error && connected && <Notice title="Not possible" text={error} />}
         {aiStatusMessages.slice(-3).map((msg, i) => (
@@ -279,7 +274,9 @@ export default function GamePage({ params }: Props) {
 const STATUS_TITLE: Partial<Record<AIStatusPayload['type'], string>> = {
   rate_limit:   'Rate limit',
   timeout:      'Timeout',
-  circuit_open: 'AI unavailable',
+  circuit_open: 'AI on autopilot',
+  error:        'AI on autopilot',
+  fallback:     'AI on autopilot',
 }
 
 function Notice({ title, text, amber }: { title: string; text: string; amber?: boolean }) {

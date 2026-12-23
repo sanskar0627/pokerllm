@@ -1,5 +1,7 @@
 'use client'
 
+import { useSession } from 'next-auth/react'
+import { Avatar as Picture } from '@/components/Avatar'
 import { memo, useRef, useEffect } from 'react'
 import type { ClientPlayer, AIModel } from '@/types/poker'
 import { AI_META } from '@/lib/aiMeta'
@@ -21,9 +23,7 @@ function Avatar({ player, meta, isSelf, isActive }: {
   isSelf: boolean
   isActive: boolean
 }) {
-  const glowClass = isActive
-    ? 'animate-glow-green'
-    : ''
+  const { data: session } = useSession()
 
   const borderColor = isActive
     ? 'border-green-400'
@@ -33,12 +33,14 @@ function Avatar({ player, meta, isSelf, isActive }: {
         ? 'border-[#FFD700]/70'
         : 'border-white/20'
 
-  const frame = `w-(--avatar) h-(--avatar) rounded-full overflow-hidden border-2 sm:border-[3px] ${borderColor} flex items-center justify-center transition-colors duration-300 ${glowClass}`
+  const frame = `w-(--avatar) h-(--avatar) rounded-full overflow-hidden border-2 sm:border-[3px] ${borderColor} flex items-center justify-center transition-colors duration-300`
 
   if (isSelf) {
     return (
       <div className={`${frame} shadow-[0_0_16px_rgba(255,215,0,0.3)]`}>
-        <img src="/images/avatar-placeholder.webp" alt="" className="w-full h-full object-cover" />
+        {session?.user?.image
+          ? <Picture src={session.user.image} name={player.name} className="text-[12px]" />
+          : <img src="/images/avatar-placeholder.webp" alt="" className="w-full h-full object-cover" />}
       </div>
     )
   }
@@ -136,6 +138,7 @@ export const PlayerSeat = memo(function PlayerSeat({ player, side, isActive, isD
       {chatMessage && <ChatBubble message={chatMessage} side={side} />}
 
       <div className={`relative ${player.folded || out ? 'opacity-60' : ''}`}>
+        {isActive && <span aria-hidden className="absolute inset-0 rounded-full glow-green" />}
         <Avatar player={player} meta={meta} isSelf={isSelf} isActive={isActive} />
 
         {isDealer && (
@@ -145,7 +148,7 @@ export const PlayerSeat = memo(function PlayerSeat({ player, side, isActive, isD
         )}
 
         {isWinner && (
-          <div className="absolute inset-[-4px] rounded-full border-2 border-[#FFD700] animate-winner-glow pointer-events-none" />
+          <div className="absolute inset-[-4px] rounded-full border-2 border-[#FFD700] pointer-events-none"><span className="absolute inset-0 rounded-full glow-gold" /></div>
         )}
       </div>
 

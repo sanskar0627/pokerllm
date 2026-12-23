@@ -35,7 +35,6 @@ a, button, input, select, textarea {
 :focus-visible {
   outline: 2px solid rgba(255, 215, 0, 0.55);
   outline-offset: 2px;
-  border-radius: 4px;
 }
 
 input:focus-visible, textarea:focus-visible {
@@ -158,16 +157,6 @@ input[type='number'] {
   100% { transform: translateX(200%); }
 }
 
-@keyframes pulse-gold {
-  0%, 100% { box-shadow: 0 0 8px rgba(255, 215, 0, 0.3); }
-  50%      { box-shadow: 0 0 24px rgba(255, 215, 0, 0.6); }
-}
-
-@keyframes winner-glow {
-  0%, 100% { box-shadow: 0 0 16px rgba(255, 215, 0, 0.4), 0 0 32px rgba(255, 215, 0, 0.2); }
-  50%      { box-shadow: 0 0 32px rgba(255, 215, 0, 0.7), 0 0 64px rgba(255, 215, 0, 0.4); }
-}
-
 @keyframes float {
   0%, 100% { transform: translateY(0); }
   50%      { transform: translateY(-6px); }
@@ -254,14 +243,6 @@ input[type='number'] {
   animation: shimmer 2s infinite;
 }
 
-.animate-pulse-gold {
-  animation: pulse-gold 2s ease-in-out infinite;
-}
-
-.animate-winner-glow {
-  animation: winner-glow 1.5s ease-in-out infinite;
-}
-
 .animate-float {
   animation: float 3s ease-in-out infinite;
 }
@@ -298,21 +279,6 @@ input[type='number'] {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
-}
-
-@keyframes active-avatar-glow {
-  0%, 100% {
-    box-shadow: 0 0 10px rgba(0, 255, 136, 0.45), 0 0 18px rgba(0, 255, 136, 0.25);
-    transform: scale(1.02);
-  }
-  50% {
-    box-shadow: 0 0 24px rgba(0, 255, 136, 0.8), 0 0 36px rgba(0, 255, 136, 0.45);
-    transform: scale(1.08);
-  }
-}
-
-.animate-active-avatar-glow {
-  animation: active-avatar-glow 1.5s ease-in-out infinite;
 }
 
 @keyframes fall {
@@ -370,24 +336,17 @@ input[type='number'] {
   animation: countdown-pulse 1s ease-out forwards;
 }
 
-@keyframes glow-green {
-  0%, 100% { box-shadow: 0 0 12px rgba(0,255,136,0.5), 0 0 24px rgba(0,255,136,0.25); }
-  50%      { box-shadow: 0 0 24px rgba(0,255,136,0.8), 0 0 40px rgba(0,255,136,0.4); }
+@keyframes glow {
+  from { opacity: 0.45; }
+  to   { opacity: 1; }
 }
 
-@keyframes glow-yellow {
-  0%, 100% { box-shadow: 0 0 12px rgba(255,215,0,0.5), 0 0 24px rgba(255,215,0,0.25); }
-  50%      { box-shadow: 0 0 24px rgba(255,215,0,0.8), 0 0 40px rgba(255,215,0,0.4); }
+.glow-green, .glow-gold {
+  animation: glow 0.9s ease-in-out infinite alternate;
+  will-change: opacity;
 }
-
-@keyframes glow-red {
-  0%, 100% { box-shadow: 0 0 12px rgba(255,68,68,0.5), 0 0 24px rgba(255,68,68,0.25); }
-  50%      { box-shadow: 0 0 24px rgba(255,68,68,0.8), 0 0 40px rgba(255,68,68,0.4); }
-}
-
-.animate-glow-green  { animation: glow-green 1.5s ease-in-out infinite; }
-.animate-glow-yellow { animation: glow-yellow 1.2s ease-in-out infinite; }
-.animate-glow-red    { animation: glow-red 0.8s ease-in-out infinite; }
+.glow-green { box-shadow: 0 0 24px rgba(0,255,136,0.8), 0 0 40px rgba(0,255,136,0.4); }
+.glow-gold  { box-shadow: 0 0 32px rgba(255,215,0,0.7), 0 0 64px rgba(255,215,0,0.4); }
 
 @keyframes slide-in-right {
   0%   { transform: translateX(120%); opacity: 0; }
