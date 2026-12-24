@@ -95,6 +95,9 @@ function decide(behaviour: string, o: Options, text: string): { action: string; 
 
 const CHAT = ['lol again?', 'you are scared, I can see it', 'fold, trust me', 'my cards are so bad today', 'you won\'t call', 'bro what was that', 'easy money', 'go on, be brave', 'I feel sorry for you', 'that was my plan all along']
 
+let said = 0
+const nextLine = () => CHAT[said++ % CHAT.length]
+
 export function startMockLLM(opts: { port?: number; log: string }) {
   writeFileSync(opts.log, '')
   const requests: LLMRequest[] = []
@@ -170,7 +173,7 @@ export function startMockLLM(opts: { port?: number; log: string }) {
         break
     }
 
-    if (r.kind === 'banter') return ok(r, JSON.stringify({ chat: CHAT[r.n % CHAT.length] }))
+    if (r.kind === 'banter') return ok(r, JSON.stringify({ chat: nextLine() }))
 
     const all = notesFor(r)
     if (r.kind === 'reflection') {
@@ -191,7 +194,7 @@ export function startMockLLM(opts: { port?: number; log: string }) {
     r.notes = [note]
     const body = JSON.stringify({
       thinking: r.behaviour === 'brain' ? 'taking the option the maths ranks first' : `mock-think ${r.behaviour}`, action: d.action, amount: d.amount,
-      plan: 'keep the pot small', chat: t % 3 === 0 ? CHAT[Math.floor(Math.random() * CHAT.length)] : '',
+      plan: 'keep the pot small', chat: t % 3 === 0 ? nextLine() : '',
       ...(r.text.includes('memory_save')
         ? { memory_save: note.text, memory_category: note.subject === 'table' ? 'strategy' : note.subject === 'self' ? 'mistake' : 'opponent' }
         : { memory: [{ about: note.about, note: note.text }] }),

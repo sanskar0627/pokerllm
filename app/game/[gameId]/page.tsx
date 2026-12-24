@@ -110,11 +110,7 @@ export default function GamePage({ params }: Props) {
   }, [panel])
 
   const [chatOpen, setChatOpen] = useState(false)
-  const [chatShrunk, toggleChatShrunk] = useStoredFlag('pokerllm:chat-shrunk', false)
-  const [chatTall, setChatTall] = useState(false)
-  const [chatToggled, setChatToggled] = useState(false)
-  const chatInstant = !chatToggled && !!chatLog.at(-1)?.past
-  const handleToggleChat = useCallback(() => { setChatToggled(true); toggleChatShrunk() }, [toggleChatShrunk])
+  const [chatExpanded, toggleChatExpanded] = useStoredFlag('pokerllm:chat-expanded', false)
   const lastChatTs = lastSeenTs(chatLog)
   const [seenChatTs, setSeenChatTs] = useState(0)
   if (chatOpen && seenChatTs !== lastChatTs) setSeenChatTs(lastChatTs)
@@ -155,7 +151,7 @@ export default function GamePage({ params }: Props) {
     )
   }
 
-  const logTucked = chatTall && !watchOnly
+  const logTucked = chatExpanded && !watchOnly
   const settings = {
     autoDeal, onToggleAuto: toggleAutoDeal,
     soundOn,  onToggleSound: toggleSound,
@@ -169,7 +165,7 @@ export default function GamePage({ params }: Props) {
       style={{
         '--beside': `calc(100vw - ${watchOnly ? 344 : 32}px)`,
         '--chat-room': 'calc(var(--chat-w) + 8px)',
-        '--shift': chatTall ? 'clamp(0px, calc(var(--chat-room) * 2 - var(--beside) + var(--k) * 1000), var(--chat-room))' : '0px',
+        '--shift': chatExpanded ? 'clamp(0px, calc(var(--chat-room) * 2 - var(--beside) + var(--k) * 1000), var(--chat-room))' : '0px',
         '--log-left': 'calc(50% + var(--shift) / 2 + 245px + var(--k) * 70)',
       } as React.CSSProperties}
     >
@@ -242,7 +238,7 @@ export default function GamePage({ params }: Props) {
           {!watchOnly && (
             <div
               className={`hidden ${logTucked ? 'xl:block' : 'lg:block'} absolute left-(--log-left) w-[min(100%-var(--log-left),clamp(250px,12vw,300px))]
-                top-[calc(100%+8px+max(0px,(var(--screen-h)-925px)/4))] ${chatInstant ? '' : 'transition-[left,width] duration-300 ease-out'}`}
+                top-[calc(100%+8px+max(0px,(var(--screen-h)-925px)/4))] transition-[left,width] duration-300 ease-out`}
             >
               <ActionLog log={gameState.log} players={gameState.players} className="max-h-[calc(var(--k)*142)]" />
             </div>
@@ -251,7 +247,7 @@ export default function GamePage({ params }: Props) {
 
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row lg:gap-3">
           <div
-            className={`relative min-w-0 flex flex-col lg:pl-(--shift) ${chatInstant ? '' : 'lg:transition-[padding] lg:duration-300 lg:ease-out'} ${watchOnly ? 'shrink-0 lg:shrink lg:flex-1' : 'flex-1 min-h-0'}`}
+            className={`relative min-w-0 flex flex-col lg:pl-(--shift) lg:transition-[padding] lg:duration-300 lg:ease-out ${watchOnly ? 'shrink-0 lg:shrink lg:flex-1' : 'flex-1 min-h-0'}`}
           >
             <PokerTable
               gameState={gameState}
@@ -281,7 +277,7 @@ export default function GamePage({ params }: Props) {
         </div>
       </div>
 
-      <div className={`absolute top-[58px] sm:top-[66px] ${watchOnly ? 'bottom-2 lg:bottom-4' : 'bottom-[92px] sm:bottom-[104px]'} inset-x-2 sm:right-auto sm:left-4 flex flex-col gap-2 pointer-events-none`}>
+      <div className={`absolute top-[58px] sm:top-[66px] bottom-[92px] sm:bottom-[104px] ${watchOnly ? 'lg:bottom-4' : ''} inset-x-2 sm:right-auto sm:left-4 flex flex-col gap-2 pointer-events-none`}>
         <div aria-live="polite" className="relative z-50 shrink-0 mb-auto sm:w-[260px] lg:w-(--chat-w) flex flex-col gap-2">
           {!connected && <Notice title="Connection lost" text={error && !error.startsWith('Connection error') ? error : 'Reconnecting. Your seat and chips are safe.'} />}
           {error && connected && <Notice title="Not possible" text={error} />}
@@ -292,13 +288,9 @@ export default function GamePage({ params }: Props) {
         <ChatPanel
           chatLog={chatLog}
           open={chatOpen}
-          shrunk={chatShrunk}
-          instant={chatInstant}
-          roomBelowSeat={watchOnly ? 200 : 184}
-          capUnderWidth={watchOnly ? 1200 : 0}
+          expanded={chatExpanded}
           onOpenChange={setChatOpen}
-          onToggleShrunk={handleToggleChat}
-          onTallChange={setChatTall}
+          onToggleExpand={toggleChatExpanded}
           onSend={handleSendChat}
         />
       </div>
