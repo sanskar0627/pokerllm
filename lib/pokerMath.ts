@@ -74,7 +74,7 @@ const CATEGORY_NAME = [
   'Flush', 'Full house', 'Four of a kind', 'Straight flush',
 ]
 
-const RANK_NAME: Record<number, string> = { 10: 'T', 11: 'J', 12: 'Q', 13: 'K', 14: 'A' }
+const RANK_NAME: Record<number, string> = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' }
 const rn = (r: number) => RANK_NAME[r] ?? String(r)
 
 function chen(hi: number, lo: number, suited: boolean): number {
@@ -208,7 +208,7 @@ export function classifyMade(hole: Card[], board: Card[]): MadeHand {
   else if (cat === 0) label = `No pair (your best card is ${rn(hr[0])})`
   else if (cat === 1) {
     if (hr[0] === hr[1]) {
-      label = hr[0] > br[0] ? `Overpair (${rn(hr[0])}${rn(hr[0])})`
+      label = hr[0] > br[0] ? `Overpair (${rn(hr[0])}s)`
         : `Pocket ${rn(hr[0])}s, below the top board card`
     } else if (boardPaired) label = `Only the pair on the board, ${rn(hr[0])} kicker (everyone has this pair)`
     else {
