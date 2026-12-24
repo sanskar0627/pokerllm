@@ -616,9 +616,9 @@ const L: Scenario = {
     c.check('the message comes back unchanged', got?.message === msg, got?.message ?? 'no echo')
     c.check('it is sent under the account name', got?.playerName?.replace("'", '') === 'Sean OBrien', got?.playerName)
     if (got && got.playerName !== "Sean O'Brien") c.info(`note: the name "Sean O'Brien" is shown as "${got.playerName}"`)
-    const r = await until('a prompt with the chat', 15_000, () => llm.of('u1', { kind: 'decision' }).find(r => r.ts > t && /rigged/.test(r.messages.at(-1)!.content))).catch(() => null)
-    c.check('the AIs read it', r, r ? r.text.split('\n').find(l => l.includes('rigged'))?.trim() : 'not in any later prompt')
-    c.check('the apostrophe reaches the AIs', r?.text.includes("that's rigged, isn't it?"))
+    const later = () => llm.of('u1', { kind: 'decision' }).filter(r => r.ts > t)
+    await until('two more decisions', 20_000, () => later().length >= 2)
+    c.check('a spectator who sees every card cannot whisper into a decision', !later().some(r => /rigged/.test(r.text)), `${later().length} later prompts`)
     w.leave()
   },
 }
