@@ -220,6 +220,7 @@ export interface AIThinkingEntry {
   amount:     number
   thinking:   string
   phase:      GamePhase
+  hand?:      number
   ts:         number
 }
 

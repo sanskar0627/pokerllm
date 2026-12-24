@@ -284,8 +284,9 @@ export async function getAIDecision(state: GameState, playerId: string): Promise
       return { ...base, action: move.action, amount: move.amount, _thinking: changed }
     }
     if (d.action === 'fold' && foldIsGiveaway(state, player, legal)) {
-      record('call', 0, `${d.thinking} Wait, this is too cheap to fold. I call.`, d.plan)
-      return { ...base, action: 'call', _thinking: d.thinking }
+      const changed = `${d.thinking} Wait, this is too cheap to fold. I call.`
+      record('call', 0, changed, d.plan)
+      return { ...base, action: 'call', _thinking: changed }
     }
 
     record(d.action, d.amount, d.thinking, d.plan)

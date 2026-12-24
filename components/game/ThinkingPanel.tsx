@@ -23,6 +23,7 @@ interface Line {
 function startsNewHand(hand: AIThinkingEntry[], next: AIThinkingEntry): boolean {
   const last = hand.at(-1)
   if (!last) return false
+  if (last.hand && next.hand) return next.hand !== last.hand
   if (STREETS.indexOf(next.phase) < STREETS.indexOf(last.phase)) return true
   if (hand.some(e => e.playerId === next.playerId && e.action === 'fold')) return true
   return next.action === 'raise'

@@ -447,6 +447,7 @@ async function runAITurns(gameId: string, io: Server): Promise<void> {
             amount: played.total ?? played.amount,
             thinking: payload._thinking,
             phase: state.phase,
+            hand: state.handHistory.length + 1,
             ts: Date.now(),
           }
           if (publishThinking(state, entry)) io.to(gameId).emit('ai_thinking_log', entry)
