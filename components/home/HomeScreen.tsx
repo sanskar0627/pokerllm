@@ -203,6 +203,18 @@ export function HomeScreen({ startInLobby, signedOut }: HomeScreenProps) {
 
         <div className="absolute top-5 right-5 sm:top-6 sm:right-6 z-20 flex items-center gap-3">
           <a
+            href="/architecture"
+            className="group flex h-10 items-center gap-2 rounded-full border border-white/10 bg-black/30 pl-3 pr-4 backdrop-blur-sm transition-all duration-300 hover:scale-105 hover:border-[#FFD700]/40 hover:bg-black/50"
+          >
+            <svg aria-hidden className="h-[18px] w-[18px] text-white/80 transition-colors duration-300 group-hover:text-[#FFD700]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="8.5" y="3" width="7" height="5.5" rx="1.2" />
+              <rect x="2.5" y="15.5" width="7" height="5.5" rx="1.2" />
+              <rect x="14.5" y="15.5" width="7" height="5.5" rx="1.2" />
+              <path d="M12 8.5V12M6 15.5V12h12v3.5" />
+            </svg>
+            <span className="font-game text-[13px] font-semibold tracking-[0.3px] text-white/85 transition-colors duration-300 group-hover:text-[#FFD700]">Architecture</span>
+          </a>
+          <a
             href="https://github.com/sanskar0627/pokerllm"
             target="_blank"
             rel="noopener noreferrer"
