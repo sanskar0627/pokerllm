@@ -1,5 +1,6 @@
 'use client'
 
+import { RoomBackground } from '@/components/RoomBackground'
 import { Avatar } from '@/components/Avatar'
 import { useState, useEffect } from 'react'
 import { useSession } from 'next-auth/react'
@@ -242,7 +243,7 @@ export default function ProfilePage() {
   if (status === 'loading' || loading) {
     return (
       <main className="relative min-h-screen min-h-[100dvh] overflow-hidden">
-        <img src="/images/table-room-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
+        <RoomBackground />
         <div className="absolute inset-0 bg-black/60" />
         <div className="relative z-10 min-h-screen flex items-center justify-center">
           <div className="text-center space-y-5">
@@ -257,7 +258,7 @@ export default function ProfilePage() {
   if (!profileData || error) {
     return (
       <main className="relative min-h-screen min-h-[100dvh] overflow-hidden">
-        <img src="/images/table-room-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
+        <RoomBackground />
         <div className="absolute inset-0 bg-black/60" />
         <div className="relative z-10 min-h-screen flex items-center justify-center px-4">
           <div className="text-center space-y-4">
@@ -284,7 +285,7 @@ export default function ProfilePage() {
 
   return (
     <main className="relative min-h-screen min-h-[100dvh] overflow-hidden">
-      <img src="/images/table-room-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
+      <RoomBackground />
       <div className="absolute inset-0 bg-black/55" />
 
       <div className="relative z-10 min-h-screen py-2.5 sm:py-6">

@@ -1,30 +1,70 @@
 'use client'
 
-import { memo, useState, useRef, useEffect, useLayoutEffect } from 'react'
-import { isHumanLine, type ChatLogEntry } from '@/lib/chatLog'
+import { memo, useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react'
+import { lastSeenTs, unreadCount, type ChatLogEntry } from '@/lib/chatLog'
 import { aiColor } from '@/lib/aiMeta'
 import { isTyping } from './ActionButtons'
 
 interface Props {
   chatLog:        ChatLogEntry[]
   open:           boolean
-  expanded:       boolean
+  shrunk:         boolean
+  instant:        boolean
+  roomBelowSeat:  number
+  capUnderWidth:  number
   onOpenChange:   (open: boolean) => void
-  onToggleExpand: () => void
+  onToggleShrunk: () => void
+  onTallChange:   (tall: boolean) => void
   onSend:         (message: string) => boolean
 }
 
-const HEADER_BUTTON = 'flex items-center justify-center text-white/85 hover:text-[#FFD700] transition-colors'
+const SMALL_LIST = 74
+const PHONE_LIMIT = 270
+const PHONE_SHARE = 0.4
 
-export const ChatPanel = memo(function ChatPanel({ chatLog, open, expanded, onOpenChange, onToggleExpand, onSend }: Props) {
+export const ChatPanel = memo(function ChatPanel({ chatLog, open, shrunk, instant, roomBelowSeat, capUnderWidth, onOpenChange, onToggleShrunk, onTallChange, onSend }: Props) {
   const [input, setInput] = useState('')
   const [isFocused, setIsFocused] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const panelRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const linesRef = useRef<HTMLDivElement>(null)
+  const [height, setHeight] = useState<number>()
+  const [overflows, setOverflows] = useState(false)
+  const [clipped, setClipped] = useState(false)
   const followRef = useRef(true)
   const lastTop = useRef(0)
   const [readId, setReadId] = useState<string | null>(null)
   const lastId = chatLog.at(-1)?.id ?? ''
+
+  const lastTs = lastSeenTs(chatLog)
+  const [seenTs, setSeenTs] = useState(0)
+  if (!shrunk && seenTs !== lastTs) setSeenTs(lastTs)
+  const unread = shrunk ? unreadCount(chatLog, seenTs) : 0
+
+  const measure = useCallback(() => {
+    const panel = panelRef.current, list = scrollRef.current, lines = linesRef.current
+    if (!panel?.parentElement || !list || !lines) return
+    const content = Math.ceil(lines.getBoundingClientRect().height)
+    const frame = panel.offsetHeight - list.offsetHeight
+    const wide = window.matchMedia('(min-width: 1024px)').matches
+    const space = panel.parentElement.clientHeight
+    const limit = wide ? (window.innerWidth < capUnderWidth ? Math.min(space, roomBelowSeat) : space) : Math.min(space, Math.max(PHONE_LIMIT, Math.floor(space * PHONE_SHARE)))
+    const next = Math.min(frame + (shrunk ? Math.min(content, SMALL_LIST) : content), limit)
+    setHeight(next)
+    setOverflows(content > SMALL_LIST)
+    setClipped(frame + content > next)
+    onTallChange(next > roomBelowSeat)
+  }, [shrunk, roomBelowSeat, capUnderWidth, onTallChange])
+
+  useLayoutEffect(measure, [measure, chatLog])
+
+  useEffect(() => {
+    const observer = new ResizeObserver(measure)
+    if (linesRef.current) observer.observe(linesRef.current)
+    if (panelRef.current?.parentElement) observer.observe(panelRef.current.parentElement)
+    return () => observer.disconnect()
+  }, [measure])
 
   function follow() {
     followRef.current = true
@@ -96,73 +136,81 @@ export const ChatPanel = memo(function ChatPanel({ chatLog, open, expanded, onOp
     }
   }
 
-  const size = expanded ? 'h-full' : isFocused || open ? 'h-[270px] lg:h-[172px]' : 'h-[172px]'
-  const label = expanded ? 'Shrink chat' : 'Expand chat'
+  function handleToggle() {
+    follow()
+    onToggleShrunk()
+  }
+
+  const label = shrunk ? 'Open chat' : 'Shrink chat'
+  const fades = !isFocused && readId === null
 
   return (
     <section
+      ref={panelRef}
       aria-label="Table chat"
-      className={`relative z-30 min-h-0 w-full sm:w-[min(290px,calc(50vw-84px))] lg:w-(--chat-w) flex flex-col rounded-lg overflow-hidden border
-        transition-[height,background-color] duration-300 ease-out ${size}
-        ${expanded ? 'bg-[#0c0617]/98 border-[#FFD700]/40' : isFocused ? 'bg-[#0c0617]/95 border-[#FFD700]/40' : 'bg-[#0c0617]/95 border-[#FFD700]/40 lg:bg-[#0c0617]/75 lg:border-[#FFD700]/25'}
+      style={{ height }}
+      className={`relative z-30 min-h-0 w-full sm:w-[min(290px,calc(50vw-84px))] lg:w-(--chat-w) flex flex-col border-l-2 border-[#FFD700]/50
+        ${instant ? '' : 'transition-[height] duration-300 ease-out'}
         ${open ? 'pointer-events-auto' : 'invisible lg:visible lg:pointer-events-auto'}`}
     >
-      <div className="shrink-0 flex items-center pl-3 border-b border-white/10">
-        <h2 className="mr-auto font-pixel text-[8px] text-[#FFD700] tracking-[2px]">CHAT</h2>
-        <button
-          type="button"
-          onClick={onToggleExpand}
-          aria-label={label}
-          aria-expanded={expanded}
-          title={label}
-          className={`${HEADER_BUTTON} group w-11 h-10 lg:h-8`}
-        >
-          <svg className={`w-[18px] h-[18px] text-[#FFD700]/85 group-hover:text-[#FFD700] transition duration-300 ${expanded ? 'rotate-180' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="m5 15 7-7 7 7" />
-          </svg>
-        </button>
-        <button type="button" onClick={() => onOpenChange(false)} aria-label="Close chat" className={`${HEADER_BUTTON} lg:hidden w-11 h-10 font-game text-[18px]`}>
-          ×
-        </button>
-      </div>
+      {overflows && (
+        <div className="shrink-0 h-5 relative bg-black/80 lg:bg-black/68">
+          <button
+            type="button"
+            onMouseDown={e => e.preventDefault()}
+            onClick={handleToggle}
+            aria-label={unread ? `${label}, ${unread} new` : label}
+            aria-expanded={!shrunk}
+            className="absolute -top-2 right-0 h-8 min-w-11 pl-3 pr-2.5 flex items-center justify-end gap-1.5 font-game font-bold text-[12px] text-[#FFD700] whitespace-nowrap hover:text-white transition-colors focus-visible:-outline-offset-2"
+          >
+            {unread > 0 && `${unread} new`}
+            <svg className={`w-3.5 h-3.5 transition-transform duration-300 ${shrunk ? 'rotate-180' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="m6 5 6 6 6-6M6 13l6 6 6-6" />
+            </svg>
+          </button>
+        </div>
+      )}
 
-      <div className="relative flex-1 min-h-0">
+      <div className="relative flex-1 min-h-0 bg-black/80 lg:bg-black/68">
         <div
           ref={scrollRef}
           onScroll={handleScroll}
           role="log"
           aria-live="polite"
           aria-label="Messages"
-          tabIndex={0}
-          className="h-full overflow-y-auto overscroll-contain thinking-scroll"
+          tabIndex={overflows ? 0 : -1}
+          className={`group h-full overflow-y-auto overscroll-contain thinking-scroll ${clipped && readId === null ? 'mask-[linear-gradient(to_bottom,transparent,black_10px)]' : ''}`}
         >
-          <div className="min-h-full flex flex-col justify-end py-1.5">
-            {chatLog.length === 0 && (
-              <p className="px-3 font-game text-[13px] text-white/75 py-1">Say something to the table. The AIs read it.</p>
-            )}
-            {chatLog.map(entry => (
-              <p
-                key={entry.id}
-                className={`px-3 py-[3px] font-game text-[13px] leading-[1.35] text-white/95 break-words
-                  ${isHumanLine(entry) ? 'bg-[#FFD700]/12 shadow-[inset_2px_0_0_#FFD700]' : ''}`}
-              >
-                <span className="font-bold" style={{ color: aiColor(entry.playerId) }}>{entry.playerName}:</span> {entry.message}
-              </p>
-            ))}
+          <div className="min-h-full flex flex-col justify-end">
+            <div ref={linesRef} className={chatLog.length ? 'px-3 py-1' : ''}>
+              {chatLog.map((entry, i) => {
+                const age = chatLog.length - i
+                const faded = fades && age > 3
+                return (
+                  <p key={entry.id} className="py-[2px] font-game text-[13px] leading-[18px] break-words">
+                    <span className="font-bold" style={{ color: aiColor(entry.playerId) }}>{entry.playerName}:</span>{' '}
+                    <span className={`text-white/95 transition-opacity duration-500 ${faded ? `${age > 5 ? 'lg:opacity-60' : 'lg:opacity-80'} lg:group-hover:opacity-100` : ''}`}>
+                      {entry.message}
+                    </span>
+                  </p>
+                )
+              })}
+            </div>
           </div>
         </div>
         {readId !== null && readId !== lastId && (
           <button
             type="button"
             onClick={follow}
-            className="absolute bottom-1.5 left-1/2 -translate-x-1/2 h-7 px-3 rounded-full border border-[#FFD700]/70 bg-[#2d1252] font-game font-bold text-[12px] text-white whitespace-nowrap shadow-[0_2px_12px_rgba(0,0,0,0.6)] hover:bg-[#3d1a6e]"
+            className="absolute bottom-0 inset-x-0 h-7 bg-black/85 font-game font-bold text-[12px] text-[#FFD700] hover:text-white transition-colors"
           >
             New messages ↓
           </button>
         )}
       </div>
 
-      <div className="shrink-0 flex items-center gap-2 px-3 border-t border-white/10">
+      <div className={`shrink-0 flex items-center gap-2 px-3 transition-colors duration-200 ${isFocused ? 'bg-black/85 lg:bg-black/70' : 'bg-black/80 lg:bg-black/60'}`}>
+        {isFocused && <span className="shrink-0 font-game font-bold text-[12px] text-[#FFD700]" aria-hidden>Say:</span>}
         <input
           ref={inputRef}
           type="text"
@@ -172,18 +220,23 @@ export const ChatPanel = memo(function ChatPanel({ chatLog, open, expanded, onOp
           onFocus={() => setIsFocused(true)}
           onBlur={() => setIsFocused(false)}
           aria-label="Chat message"
-          placeholder={isFocused ? 'Type a message' : 'Press Enter to chat'}
+          placeholder={isFocused ? 'Type a message...' : chatLog.length ? 'Press ENTER to chat' : 'Press ENTER to chat with the AIs'}
           maxLength={120}
-          className="flex-1 min-w-0 h-10 bg-transparent text-white font-game text-[16px] lg:text-[13px]
-            placeholder:text-white/65 focus:outline-none caret-[#FFD700]"
+          className="flex-1 min-w-0 h-10 lg:h-9 bg-transparent text-white font-game text-[16px] lg:text-[13px]
+            placeholder:text-white/70 focus:outline-none caret-[#FFD700]"
         />
-        {input.trim() && (
+        {input.trim() ? (
           <button
             type="button"
+            onMouseDown={e => e.preventDefault()}
             onClick={handleSend}
-            className="font-game text-[12px] text-[#FFD700] font-bold hover:text-white transition-colors shrink-0 px-2 h-10"
+            className="shrink-0 h-9 -mr-1 px-1 font-game font-bold text-[12px] text-[#FFD700] hover:text-white transition-colors"
           >
             SEND
+          </button>
+        ) : (
+          <button type="button" onClick={() => onOpenChange(false)} aria-label="Close chat" className="lg:hidden shrink-0 w-11 h-10 -mr-3 font-game text-[20px] text-white/85 hover:text-[#FFD700] transition-colors">
+            ×
           </button>
         )}
       </div>

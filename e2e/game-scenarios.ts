@@ -250,16 +250,29 @@ const R: Scenario = {
       }
       const folded = await v.waitNow('the fold', 5000, s => s.players.find(p => p.id === v.playerId)!.folded).catch(() => null)
       c.check('browser: after Escape the F key folds', folded)
-      await page.getByRole('button', { name: 'Expand chat' }).click()
-      await sleep(500)
-      const tall = await page.getByRole('region', { name: 'Table chat' }).boundingBox()
+      const chat = page.getByRole('region', { name: 'Table chat' })
+      const lines = page.locator('[role=log] p')
+      const size = async () => { await sleep(500); return (await chat.boundingBox())! }
+      const steps = [{ lines: await lines.count(), box: await size() }]
+      for (let n = 1; n <= 6; n++) {
+        await box.fill(`line ${n}`)
+        await box.press('Enter')
+        await until(`line ${n} on the page`, 5000, async () => await count(`line ${n}`) === 1)
+        const now = await size()
+        steps.push({ lines: await lines.count(), box: now })
+        await sleep(700)
+      }
+      const tall = steps.at(-1)!.box
+      c.check('browser: the chat grows upwards with every new line', steps.slice(1).every((s, i) => s.box.height >= steps[i].box.height + 20 && Math.abs(s.box.y + s.box.height - tall.y - tall.height) < 2), steps.map(s => `${s.lines}: ${Math.round(s.box.height)}`))
+      await page.getByRole('button', { name: 'Shrink chat' }).click()
+      const small = await size()
+      c.check('browser: the chat shrinks', small.height < tall.height - 60, `${tall.height} → ${small.height}`)
       await page.reload({ waitUntil: 'domcontentloaded' })
-      const shrink = page.getByRole('button', { name: 'Shrink chat' })
-      await shrink.waitFor({ timeout: 30_000 })
-      await shrink.click()
-      await sleep(500)
-      const small = await page.getByRole('region', { name: 'Table chat' }).boundingBox()
-      c.check('browser: the chat grows upwards, is remembered, and shrinks again', tall!.height > small!.height * 2 && Math.abs(tall!.y + tall!.height - small!.y - small!.height) < 2, `${small!.height} → ${tall!.height}`)
+      const reopen = page.getByRole('button', { name: /^Open chat/ })
+      await reopen.waitFor({ timeout: 30_000 })
+      c.check('browser: a refresh remembers the small chat', Math.abs((await size()).height - small.height) < 2)
+      await reopen.click()
+      c.check('browser: the chat opens again', (await size()).height >= tall.height - 2)
     } finally { await b.close() }
   },
 }

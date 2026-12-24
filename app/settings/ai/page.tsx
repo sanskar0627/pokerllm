@@ -1,5 +1,6 @@
 'use client'
 
+import { RoomBackground } from '@/components/RoomBackground'
 import { useState, useEffect, useCallback } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
@@ -384,7 +385,7 @@ export default function AiSettingsPage() {
 
   return (
     <main className="relative min-h-screen min-h-[100dvh] overflow-hidden">
-      <img src="/images/table-room-bg.webp" alt="" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" />
+      <RoomBackground first />
       <div className="absolute inset-0 bg-black/60" />
 
       <div className="relative z-10 min-h-screen py-2.5 sm:py-6">

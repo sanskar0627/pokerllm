@@ -6,7 +6,6 @@ const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A']
 const SUITS = ['hearts', 'diamonds', 'clubs', 'spades'] as const
 
 const CRITICAL_ASSETS = [
-  '/images/table-room-bg.webp',
   '/images/tabletop-removebg-preview.png',
   '/images/topbar-bg.webp',
   '/images/card-back.webp',
@@ -44,7 +43,8 @@ let criticalPromise: Promise<void> | null = null
 
 export function preloadCriticalAssets(timeoutMs = 2500): Promise<void> {
   if (!criticalPromise) {
-    criticalPromise = Promise.all(CRITICAL_ASSETS.map(decodeImage)).then(() => undefined)
+    const room = window.matchMedia('(orientation: portrait)').matches ? '/images/room-phone.webp' : '/images/room-desktop.webp'
+    criticalPromise = Promise.all([room, ...CRITICAL_ASSETS].map(decodeImage)).then(() => undefined)
   }
   const cap = new Promise<void>(resolve => setTimeout(resolve, timeoutMs))
   return Promise.race([criticalPromise, cap])
