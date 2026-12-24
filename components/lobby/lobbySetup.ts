@@ -36,9 +36,12 @@ export function parseSetup(raw: string | null): LobbySetup {
   }
 }
 
-export function loadSetup(): LobbySetup {
+export function loadSetup(keepPicks: boolean): LobbySetup {
   if (typeof window === 'undefined') return DEFAULT_SETUP
-  try { return parseSetup(localStorage.getItem(KEY)) } catch { return DEFAULT_SETUP }
+  try {
+    const setup = parseSetup(localStorage.getItem(KEY))
+    return keepPicks ? setup : { ...setup, selectedAIs: [] }
+  } catch { return DEFAULT_SETUP }
 }
 
 export function saveSetup(setup: LobbySetup): void {

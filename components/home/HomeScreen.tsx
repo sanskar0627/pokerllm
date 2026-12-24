@@ -162,7 +162,7 @@ export function HomeScreen({ startInLobby, signedOut }: HomeScreenProps) {
   const [transitioning, setTransitioning] = useState(false)
   const [transitionVisible, setTransitionVisible] = useState(false)
 
-  const [setup, setSetup] = useState<LobbySetup>(loadSetup)
+  const [setup, setSetup] = useState<LobbySetup>(() => loadSetup(startInLobby))
 
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
   useEffect(() => () => timersRef.current.forEach(clearTimeout), [])

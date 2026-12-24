@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createGame, dealHand } from '@/lib/gameEngine'
 import { gamesToRetire, liveGamesOf } from '@/lib/liveGames'
-import { DEFAULT_SETUP, parseSetup } from '@/components/lobby/lobbySetup'
+import { DEFAULT_SETUP, loadSetup, parseSetup } from '@/components/lobby/lobbySetup'
 import type { GameState } from '@/types/poker'
 
 function game(id: string, userId: string, lastActionAt: number, extra: Partial<GameState> = {}): GameState {
@@ -64,4 +64,17 @@ describe('remembered lobby setup', () => {
     expect(parseSetup(JSON.stringify({ selectedAIs })).selectedAIs).toHaveLength(5)
     expect(parseSetup(JSON.stringify({ selectedAIs, watchOnly: true })).selectedAIs).toHaveLength(6)
   })
+})
+
+test('the lobby opens with no AI picked, and keeps the picks only on the way back from a game', () => {
+  const g = globalThis as Record<string, unknown>
+  const before = { window: g.window, localStorage: g.localStorage }
+  g.window = {}
+  g.localStorage = { getItem: () => JSON.stringify({ ...DEFAULT_SETUP, selectedAIs: ['claude', 'grok'] }) }
+  try {
+    expect(loadSetup(false).selectedAIs).toEqual([])
+    expect(loadSetup(true).selectedAIs).toEqual(['claude', 'grok'])
+  } finally {
+    for (const [k, v] of Object.entries(before)) { if (v === undefined) delete g[k]; else g[k] = v }
+  }
 })

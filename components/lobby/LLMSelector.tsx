@@ -739,9 +739,19 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, onFul
           type="button"
           aria-expanded={showAll}
           onClick={() => setShowAll(v => !v)}
-          className="w-full rounded-xl panel-inset px-4 py-3 font-game text-[14px] text-white/75 hover:text-white hover:border-white/30 transition-colors truncate"
+          className="group flex w-full flex-col items-center gap-1.5 rounded-2xl border-2 border-[#FFD700]/55 bg-[#33230a] px-4 py-3 transition-colors hover:border-[#FFD700] hover:bg-[#443010]"
         >
-          {showAll ? 'Show fewer' : <><span className="font-semibold text-[#FFD700]/80">Show {hidden.length} more</span> · {hidden.map(m => m.label).join(', ')}</>}
+          <span className="flex items-center gap-2.5 font-game text-[19px] font-bold leading-tight text-[#FFD700]">
+            {showAll ? 'Show fewer' : `Show ${hidden.length} more`}
+            <svg aria-hidden className={`h-5 w-5 transition-transform duration-200 ${showAll ? 'rotate-180' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </span>
+          {!showAll && (
+            <span className="text-balance text-center font-game text-[14px] leading-snug text-white/85">
+              {hidden.map(m => m.label).join(', ')}
+            </span>
+          )}
         </button>
       )}
 
