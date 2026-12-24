@@ -10,7 +10,7 @@ export interface ModelInfo {
   label:       string
   description: string
   orId?:       string
-  effort?:     false
+  effort?:     boolean
 }
 
 export type KeyVia = 'official' | 'openrouter'
@@ -47,10 +47,10 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     keyHint: 'sk-ant-...', docsUrl: 'https://console.anthropic.com/settings/keys',
     requiresKey: true, allowsBaseUrl: false,
     models: [
-      { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', description: 'Speed and intelligence balance', orId: 'anthropic/claude-sonnet-5.6' },
-      { id: 'claude-opus-5-6',   label: 'Claude Opus 5.6',   description: 'Newest Opus, stronger and pricier', orId: 'anthropic/claude-opus-5.6' },
-      { id: 'claude-fable-5-2',  label: 'Claude Fable 5.2',  description: 'Highest priced Claude tier here', orId: 'anthropic/claude-fable-5.2' },
-      { id: 'claude-haiku-5-5',  label: 'Claude Haiku 5.5',  description: 'Small, fast and cheap', orId: 'anthropic/claude-haiku-5.5' },
+      { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', description: 'Speed and intelligence balance', orId: 'anthropic/claude-sonnet-5.6', effort: true },
+      { id: 'claude-opus-5-6',   label: 'Claude Opus 5.6',   description: 'Newest Opus, stronger and pricier', orId: 'anthropic/claude-opus-5.6', effort: true },
+      { id: 'claude-fable-5-2',  label: 'Claude Fable 5.2',  description: 'Highest priced Claude tier here', orId: 'anthropic/claude-fable-5.2', effort: true },
+      { id: 'claude-haiku-5-5',  label: 'Claude Haiku 5.5',  description: 'Small, fast and cheap', orId: 'anthropic/claude-haiku-5.5', effort: true },
       { id: 'claude-opus-4-8',   label: 'Claude Opus 4.8',   description: 'Older Opus', orId: 'anthropic/claude-opus-4.8' },
       { id: 'claude-haiku-4-5',  label: 'Claude Haiku 4.5',  description: 'Older Haiku', orId: 'anthropic/claude-haiku-4.5' },
     ],
@@ -116,8 +116,8 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     baseUrl: 'https://api.groq.com/openai/v1',
     requiresKey: true, allowsBaseUrl: false,
     models: [
-      { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', description: 'Large open OpenAI model', orId: 'openai/gpt-oss-120b' },
-      { id: 'openai/gpt-oss-20b',  label: 'GPT-OSS 20B',  description: 'Smaller and faster', orId: 'openai/gpt-oss-20b' },
+      { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', description: 'Large open OpenAI model', orId: 'openai/gpt-oss-120b', effort: true },
+      { id: 'openai/gpt-oss-20b',  label: 'GPT-OSS 20B',  description: 'Smaller and faster', orId: 'openai/gpt-oss-20b', effort: true },
       { id: 'qwen/qwen3.8-27b',    label: 'Qwen3.8 27B',  description: 'Alibaba open model', orId: 'qwen/qwen3.8-27b' },
     ],
   },

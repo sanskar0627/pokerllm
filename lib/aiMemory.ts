@@ -5,8 +5,9 @@ const MEMORY_PREFIX = 'pokerllm:memory:'
 const CHAT_PREFIX   = 'pokerllm:chat:'
 const THINKING_PREFIX = 'pokerllm:thinking:'
 const MEMORY_TTL    = 60 * 60
+const MIRROR_DELAY_MS = 250
 
-const MAX_THOUGHTS       = 60
+const MAX_THOUGHTS       = 30
 const MAX_REFLECTIONS    = 40
 const MAX_OPPONENT_NOTES = 8
 const MAX_TABLE_NOTES    = 12
@@ -128,7 +129,7 @@ function update(gameId: string, playerId: string, fn: (m: AIGameMemory) => AIGam
   const game = gameMemories.get(gameId) ?? new Map<string, AIGameMemory>()
   gameMemories.set(gameId, game)
   game.set(playerId, fn(game.get(playerId) ?? empty()))
-  mirror(MEMORY_PREFIX + gameId, () => Object.fromEntries(game))
+  mirror(MEMORY_PREFIX + gameId, () => Object.fromEntries(gameMemories.get(gameId) ?? []))
 }
 
 export function storeThought(gameId: string, playerId: string, thought: AIThought): void {
@@ -155,6 +156,7 @@ export function clearGameMemory(gameId: string): void {
   closed.add(gameId)
   if (closed.size > 1000) closed.delete(closed.values().next().value!)
   gameMemories.delete(gameId)
+  cancelMirror(MEMORY_PREFIX + gameId)
   const r = getRedis()
   if (r && isRedisReady()) r.del(MEMORY_PREFIX + gameId).catch(() => {})
 }
@@ -162,6 +164,8 @@ export function clearGameMemory(gameId: string): void {
 export function clearTableHistory(gameId: string): void {
   gameChatLogs.delete(gameId)
   gameThinkingLogs.delete(gameId)
+  cancelMirror(CHAT_PREFIX + gameId)
+  cancelMirror(THINKING_PREFIX + gameId)
   const r = getRedis()
   if (r && isRedisReady()) r.del(CHAT_PREFIX + gameId, THINKING_PREFIX + gameId).catch(() => {})
 }
@@ -171,7 +175,7 @@ export type ChatEntry = Pick<AIChatMessage, 'playerName' | 'message'>
 export function addChatMessage(gameId: string, msg: AIChatMessage): void {
   const log = [...getChatHistory(gameId), msg].slice(-MAX_CHAT_HISTORY)
   gameChatLogs.set(gameId, log)
-  mirror(CHAT_PREFIX + gameId, () => log)
+  mirror(CHAT_PREFIX + gameId, () => getChatHistory(gameId))
 }
 
 export const getChatHistory = (gameId: string): AIChatMessage[] => gameChatLogs.get(gameId) ?? []
@@ -181,10 +185,20 @@ export const getChat = (gameId: string): ChatEntry[] => getChatHistory(gameId).s
 export function addThinkingEntry(gameId: string, entry: AIThinkingEntry): void {
   const log = [...getThinkingLog(gameId), entry].slice(-MAX_THINKING_LOG)
   gameThinkingLogs.set(gameId, log)
-  mirror(THINKING_PREFIX + gameId, () => log)
+  mirror(THINKING_PREFIX + gameId, () => getThinkingLog(gameId))
 }
 
 export const getThinkingLog = (gameId: string): AIThinkingEntry[] => gameThinkingLogs.get(gameId) ?? []
+
+type Table = Pick<GameState, 'id' | 'watchOnly'>
+
+export function publishThinking(table: Table, entry: AIThinkingEntry): boolean {
+  if (!table.watchOnly) return false
+  addThinkingEntry(table.id, entry)
+  return true
+}
+
+export const publicThinking = (table: Table): AIThinkingEntry[] | null => (table.watchOnly ? getThinkingLog(table.id) : null)
 
 export function reviveChat(raw: unknown): AIChatMessage[] {
   if (!Array.isArray(raw)) return []
@@ -216,12 +230,30 @@ export function isRepetitiveChat(gameId: string, playerName: string, message: st
     sameness(message, prev) >= 0.8 && Math.abs(chatWords(prev).length - words) <= 2)
 }
 
-function mirror(key: string, value: () => unknown): void {
+const unsaved = new Map<string, { value: () => unknown; timer: ReturnType<typeof setTimeout> }>()
+
+function cancelMirror(key: string): void {
+  clearTimeout(unsaved.get(key)?.timer)
+  unsaved.delete(key)
+}
+
+async function writeMirror(key: string): Promise<void> {
+  const value = unsaved.get(key)?.value
+  cancelMirror(key)
   const r = getRedis()
-  if (!r || !isRedisReady()) return
-  r.setex(key, MEMORY_TTL, JSON.stringify(value())).catch((err: Error) => {
+  if (!value || !r || !isRedisReady()) return
+  await r.setex(key, MEMORY_TTL, JSON.stringify(value())).catch((err: Error) => {
     console.error(`[memory] Redis write failed for ${key}:`, err.message)
   })
+}
+
+function mirror(key: string, value: () => unknown): void {
+  if (!getRedis() || !isRedisReady() || unsaved.has(key)) return
+  unsaved.set(key, { value, timer: setTimeout(() => void writeMirror(key), MIRROR_DELAY_MS) })
+}
+
+export async function flushAIMemory(): Promise<void> {
+  await Promise.all([...unsaved.keys()].map(writeMirror))
 }
 
 function revive(raw: Partial<AIGameMemory>): AIGameMemory {
@@ -236,7 +268,7 @@ function revive(raw: Partial<AIGameMemory>): AIGameMemory {
   }
 }
 
-export async function rehydrateAIMemory(): Promise<number> {
+export async function rehydrateAIMemory(isLive: (gameId: string) => boolean = () => true): Promise<number> {
   if (!await waitForRedis(3000)) return 0
   const r = getRedis()!
 
@@ -244,6 +276,7 @@ export async function rehydrateAIMemory(): Promise<number> {
     let n = 0
     for await (const keys of r.scanStream({ match: `${prefix}*`, count: 100 })) {
       for (const key of keys as string[]) {
+        if (!isLive(key.slice(prefix.length))) continue
         const data = await r.get(key)
         if (!data) continue
         try { load(key.slice(prefix.length), data); n++ }

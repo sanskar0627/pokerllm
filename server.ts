@@ -20,7 +20,8 @@ import {
 import { liveGamesOf, gamesToRetire } from '@/lib/liveGames'
 import { determineWinners } from '@/lib/handEvaluator'
 import { pickSpeaker, wantsReply, type BanterTrigger } from '@/lib/aiTalk'
-import { getAIDecision, type AIDecisionResult, logAIConnectionStatus, reflectOnHand, shouldReflect, banter, finishGameMemory, getGameMemories, addChatMessage, addThinkingEntry, clearTableHistory, getChat, getChatHistory, getThinkingLog, rehydrateAIMemory } from '@/lib/llmOrchestrator'
+import { flushAIMemory, publicThinking, publishThinking } from '@/lib/aiMemory'
+import { getAIDecision, type AIDecisionResult, logAIConnectionStatus, reflectOnHand, shouldReflect, banter, finishGameMemory, getGameMemories, addChatMessage, clearTableHistory, getChat, getChatHistory, rehydrateAIMemory } from '@/lib/llmOrchestrator'
 import { getSocketSession } from '@/lib/socketAuth'
 import { resolveProviderRuntime } from '@/lib/aiProviders/service'
 import { cleanupUnverifiedUsers } from '@/lib/cleanup'
@@ -436,7 +437,7 @@ async function runAITurns(gameId: string, io: Server): Promise<void> {
           } as AIStatusPayload)
         }
 
-        if (payload._thinking && state.watchOnly) {
+        if (payload._thinking) {
           const played = next.log[next.log.length - 1]
           const entry: AIThinkingEntry = {
             playerId: player.id,
@@ -448,8 +449,7 @@ async function runAITurns(gameId: string, io: Server): Promise<void> {
             phase: state.phase,
             ts: Date.now(),
           }
-          addThinkingEntry(gameId, entry)
-          io.to(gameId).emit('ai_thinking_log', entry)
+          if (publishThinking(state, entry)) io.to(gameId).emit('ai_thinking_log', entry)
         }
 
         if (payload.chat) say(gameId, io, player, payload.chat)
@@ -493,7 +493,8 @@ function sendTableHistory(socket: Socket, state: GameState): void {
   const messages = getChatHistory(state.id).map(m => m.playerId ? m
     : { ...m, playerId: state.players.find(p => p.name === m.playerName)?.id ?? `spectator_${state.id}` })
   socket.emit('chat_history', messages)
-  if (state.watchOnly) socket.emit('thinking_history', getThinkingLog(state.id))
+  const thinking = publicThinking(state)
+  if (thinking) socket.emit('thinking_history', thinking)
   const learned = finalReflections.get(state.id)
   if (learned && state.phase === 'ended') socket.emit('ai_reflections', learned)
 }
@@ -805,7 +806,7 @@ function startUnverifiedUserCleanup() {
 
 app.prepare().then(async () => {
   await rehydrateFromRedis()
-  await rehydrateAIMemory()
+  await rehydrateAIMemory(id => !!getGame(id))
 
   const handle     = app.getRequestHandler()
   const noCachePages = new Set(['/signup', '/login', '/verify', '/forgot-password', '/reset-password'])
@@ -1167,7 +1168,7 @@ app.prepare().then(async () => {
 
     try {
       await Promise.race([
-        persistAllGames(),
+        Promise.all([persistAllGames(), flushAIMemory()]),
         new Promise(r => setTimeout(r, 3000)),
       ])
       console.log(`[shutdown] Persisted ${getAllGames().length} game(s)`)

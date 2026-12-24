@@ -180,8 +180,17 @@ export interface ProviderRuntime {
 }
 
 const RUNTIME_TTL_MS = 60_000
+const RUNTIME_CACHE_MAX = 2000
 const runtimeCache = new Map<string, { value: ProviderRuntime | null; expires: number }>()
 let cacheGeneration = 0
+
+function dropStaleRuntimes(now: number): void {
+  for (const [key, entry] of runtimeCache) {
+    if (entry.expires <= now || runtimeCache.size >= RUNTIME_CACHE_MAX) runtimeCache.delete(key)
+  }
+}
+
+export const cachedRuntimeCount = () => runtimeCache.size
 
 function invalidateRuntimeCache(userId: string, provider: string): void {
   cacheGeneration++
@@ -217,6 +226,7 @@ export async function resolveProviderRuntime(
   }
 
   if (generation === cacheGeneration) {
+    dropStaleRuntimes(Date.now())
     runtimeCache.set(cacheKey, { value, expires: Date.now() + RUNTIME_TTL_MS })
   }
   return value

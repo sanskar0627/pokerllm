@@ -1,4 +1,5 @@
 import { createHash } from 'crypto'
+import type { MessageCreateParamsNonStreaming } from '@anthropic-ai/sdk/resources/messages'
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import { OPENROUTER_BASE_URL, PROVIDERS } from '@/lib/aiProviders/catalog'
 import type { ProviderRuntime } from '@/lib/aiProviders/service'
@@ -222,7 +223,7 @@ function adaptShape(shape: Shape, err: unknown, tried: Set<TokenParam>): Shape |
   }
   const found = [
     { name: 'tokens', pos: shape.tokens ? at([shape.tokens]) : Infinity },
-    { name: 'effort', pos: shape.effort ? at(['reasoning_effort', 'reasoning.effort', 'thinking level', 'thinking_level', 'thinkinglevel', 'thinking_config', 'thinkingconfig']) : Infinity },
+    { name: 'effort', pos: shape.effort ? at(['reasoning_effort', 'reasoning.effort', 'output_config', 'effort parameter', 'thinking level', 'thinking_level', 'thinkinglevel', 'thinking_config', 'thinkingconfig']) : Infinity },
     { name: 'json',   pos: shape.json ? at(['response_format', 'json_object', 'json mode', 'responsemimetype', 'response_mime_type']) : Infinity },
   ].filter(f => f.pos !== Infinity).sort((a, b) => a.pos - b.pos)[0]
 
@@ -279,7 +280,13 @@ function contentText(content: unknown): string {
 
 function wantsEffort(provider: AIModel, model: string): boolean {
   const { effort, models } = PROVIDERS[provider]
-  return Boolean(effort) && models.find(m => m.id === model || m.orId === model)?.effort !== false
+  return models.find(m => m.id === model || m.orId === model)?.effort ?? Boolean(effort)
+}
+
+const CACHED = { cache_control: { type: 'ephemeral' as const } }
+
+function cachedSystem(o: CallModelOptions) {
+  return [{ type: 'text' as const, text: o.system, ...(o.kind === 'reflection' ? {} : CACHED) }]
 }
 
 async function askOpenAI(o: CallModelOptions, baseURL: string, ceiling: number): Promise<Reply> {
@@ -290,10 +297,11 @@ async function askOpenAI(o: CallModelOptions, baseURL: string, ceiling: number):
     effort: wantsEffort(provider, runtime.model),
     json:   true,
   }
+  const systemContent = provider === 'claude' && isOpenRouterUrl(baseURL) ? cachedSystem(o) : system
   return negotiate(`${baseURL}|${runtime.model}`, initial, async shape => {
     const body: ChatCompletionCreateParamsNonStreaming = {
       model: runtime.model,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      messages: [{ role: 'system', content: systemContent }, { role: 'user', content: user }],
       ...(shape.tokens ? { [shape.tokens]: ceiling } : {}),
       ...(shape.effort ? { reasoning_effort: 'low' as const } : {}),
       ...(shape.json ? { response_format: { type: 'json_object' as const } } : {}),
@@ -308,11 +316,16 @@ async function askOpenAI(o: CallModelOptions, baseURL: string, ceiling: number):
 
 async function askAnthropic(o: CallModelOptions, ceiling: number): Promise<Reply> {
   const client = await anthropicClient(o.runtime.apiKey)
-  const msg = await client.messages.create({
-    model: o.runtime.model, max_tokens: ceiling, system: o.system,
-    messages: [{ role: 'user', content: o.user }],
-  }, { signal: deadline(o.signal) })
-  return { text: contentText(msg.content), truncated: msg.stop_reason === 'max_tokens' }
+  const initial: Shape = { tokens: null, effort: wantsEffort('claude', o.runtime.model), json: false }
+  return negotiate(`anthropic|${o.runtime.model}`, initial, async shape => {
+    const body: MessageCreateParamsNonStreaming & { output_config?: { effort: 'low' } } = {
+      model: o.runtime.model, max_tokens: ceiling, system: cachedSystem(o),
+      messages: [{ role: 'user', content: o.user }],
+      ...(shape.effort ? { output_config: { effort: 'low' } } : {}),
+    }
+    const msg = await client.messages.create(body, { signal: deadline(o.signal) })
+    return { text: contentText(msg.content), truncated: msg.stop_reason === 'max_tokens' }
+  })
 }
 
 async function askGoogle(o: CallModelOptions, ceiling: number): Promise<Reply> {
