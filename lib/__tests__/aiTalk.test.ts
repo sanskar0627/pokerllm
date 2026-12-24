@@ -116,10 +116,12 @@ test('the chat prompt says what happened and quotes the line to answer', () => {
   const played: GameState = { ...s, log: [
     { playerId: 'grok', action: 'raise', amount: 640, total: 640, phase: 'preflop', ts: 1 },
     { playerId: 'claude', action: 'fold', amount: 0, phase: 'preflop', ts: 2 },
+    { playerId: 'gemini', action: 'fold', amount: 0, phase: 'flop', ts: 3 },
   ] }
   const text = buildBanterPrompt(played, seat(played, 'Gemini'), 'chat', [
     { playerName: 'Gemini', message: 'my turn soon' }, { playerName: 'Sanskar', message: 'do all in i will give you 700' }])
-  assert.match(text, /THIS HAND SO FAR\n- Grok raised to 640 \(before the flop\)\n- Claude folded/)
+  assert.match(text, /THIS HAND SO FAR\n- Grok raised to 640 \(before the flop\)\n- Gemini folded \(flop\)/)
+  assert.doesNotMatch(text, /Claude folded/)
   assert.match(text, /Answer Sanskar, who just said: "do all in i will give you 700"/)
   assert.match(text, /do not stay silent/)
   assert.match(text, /LINES YOU ALREADY SAID[^\n]*\n"my turn soon"/)
