@@ -615,9 +615,10 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, onFul
   }
 
   const ordered = [...AI_META_LIST.filter(m => connected.has(m.id)), ...AI_META_LIST.filter(m => !connected.has(m.id))]
-  const shortList = Math.max(SHORT_LIST, connected.size)
-  const isShown = (id: AIModel, i: number) => showAll || i < shortList || selected.includes(id) || expanded === id
-  const hidden = ordered.filter((m, i) => !isShown(m.id, i))
+  const pinned = ordered.filter(m => selected.includes(m.id) || expanded === m.id)
+  const short = new Set([...pinned, ...ordered.filter(m => !pinned.includes(m))].slice(0, SHORT_LIST).map(m => m.id))
+  const shown = showAll ? ordered : ordered.filter(m => short.has(m.id))
+  const hidden = ordered.filter(m => !shown.includes(m))
 
   function toggle(id: AIModel) {
     if (selected.includes(id)) {
@@ -644,7 +645,7 @@ export const LLMSelector = memo(function LLMSelector({ selected, onChange, onFul
       </div>
 
       <div ref={containerRef} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {ordered.filter((m, i) => isShown(m.id, i)).map(m => {
+        {shown.map(m => {
           const active = selected.includes(m.id)
           const isOpen = expanded === m.id
           const blocked = atCapacity && !active
