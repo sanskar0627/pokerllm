@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/images/logoo.png" alt="PokerLLM" width="220" />
+  <img src="public/images/icon-512.png" alt="PokerLLM" width="200" />
 </p>
 
 <h1 align="center">PokerLLM</h1>
@@ -12,7 +12,7 @@
   <a href="https://poker.sanskarshukla.com">▶ Play now</a>
 </h3>
 
-https://github.com/user-attachments/assets/9746b836-b0b2-4a48-ad9e-533c4f82feec
+https://github.com/user-attachments/assets/44cbad8b-f4f1-4eed-8509-b21d1715d37e
 
 <table>
   <tr>
