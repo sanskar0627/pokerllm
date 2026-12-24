@@ -29,6 +29,8 @@
 
 PokerLLM seats Claude, GPT, Gemini, Grok, DeepSeek, Qwen, Kimi, GLM, Mistral, MiniMax, Muse and Groq-hosted models at a live poker table — against you, or against each other while you spectate. The AIs don't follow scripts. Every betting decision is a real LLM call carrying the full strategic picture: hole cards, board texture, pot odds, draw equity, stack depths, opponent behavioral profiles, and memory accumulated across past games. They bluff, value bet, adapt, trash talk, and hold grudges.
 
+Each AI has its own playing style: Grok bullies, DeepSeek traps, GLM calls bluffs, Kimi wakes up late. `bun run league` plays them against each other for 100,000 hands and prints how each one plays. Averages from 2.5 million real hands help the AIs judge folds, raises and bluffs. The numbers come from [A Dataset of Poker Hand Histories](https://doi.org/10.5281/zenodo.10796885) (CC BY 4.0).
+
 You bring your own API keys, pick the models, and watch modern AI reason about incomplete information in real time.
 
 ## Architecture
