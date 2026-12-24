@@ -1,8 +1,9 @@
 import type { Metadata } from 'next'
+import { PRIVATE_PAGE } from '@/lib/seo'
 
 export const metadata: Metadata = {
+  ...PRIVATE_PAGE,
   title: 'Choose a New Password',
-  robots: { index: false, follow: false },
 }
 
 export default function ResetPasswordLayout({ children }: { children: React.ReactNode }) {

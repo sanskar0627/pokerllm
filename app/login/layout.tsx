@@ -1,10 +1,7 @@
-import type { Metadata } from 'next'
+import { publicPage } from '@/lib/seo'
+import { PAGES } from '@/lib/site'
 
-export const metadata: Metadata = {
-  title: 'Log In',
-  description: 'Log in to PokerLLM and get back to the table — Texas Hold\'em against frontier AI models.',
-  alternates: { canonical: '/login' },
-}
+export const metadata = publicPage(PAGES.login)
 
 export default function LoginLayout({ children }: { children: React.ReactNode }) {
   return children

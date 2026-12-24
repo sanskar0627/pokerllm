@@ -1,4 +1,3 @@
-import type { Metadata } from 'next'
 import localFont from 'next/font/local'
 import { ArchitectureBoard } from '@/components/architecture/ArchitectureBoard'
 import { NODES, STORIES } from '@/components/architecture/board'
@@ -6,15 +5,14 @@ import { BRAIN_STORY, BRAINS, type BrainId } from '@/components/architecture/bra
 import type { Character } from '@/components/architecture/BrainsBoard'
 import { drawBoard, drawBrains } from '@/components/architecture/sketch'
 import { getPersonality } from '@/lib/aiPersonas'
+import { JsonLd } from '@/components/JsonLd'
+import { pageGraph, publicPage } from '@/lib/seo'
+import { PAGES } from '@/lib/site'
 import './architecture.css'
 
 const excalifont = localFont({ src: './Excalifont.woff2', variable: '--font-excali', display: 'swap' })
 
-export const metadata: Metadata = {
-  title: 'How it works',
-  description: 'The architecture of PokerLLM on a whiteboard: follow a raise, an AI turn or a release through the system, and look inside five AI players that share nothing.',
-  alternates: { canonical: '/architecture' },
-}
+export const metadata = publicPage(PAGES.architecture)
 
 const characters = Object.fromEntries(BRAINS.map(b => {
   const p = getPersonality(b.id)
@@ -28,6 +26,7 @@ const characters = Object.fromEntries(BRAINS.map(b => {
 export default function ArchitecturePage() {
   return (
     <main className={`${excalifont.variable} arch`}>
+      <JsonLd graph={pageGraph(PAGES.architecture)} />
       <ArchitectureBoard sketch={drawBoard()} brainSketch={drawBrains()} characters={characters} />
       <div className="sr-only">
         <h2>The system as text</h2>
