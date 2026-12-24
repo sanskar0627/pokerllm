@@ -1,6 +1,7 @@
 import { appendFileSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { AI_MODELS } from '../types/poker'
+import { createTalkMemory, say, think, type TalkMemory } from './talk'
 
 export const SEATS: string[] = [...AI_MODELS]
 export const HUMANS = ['Hugo', 'Ines']
@@ -103,6 +104,13 @@ export function startMockLLM(opts: { port?: number; log: string }) {
   const requests: LLMRequest[] = []
   const overrides = new Map<string, string>()
   const turn = new Map<string, number>()
+  const usedLines = new Set<string>()
+  const talk = new Map<string, TalkMemory>()
+  const talkOf = (user: string) => {
+    const memory = talk.get(user) ?? createTalkMemory(usedLines)
+    talk.set(user, memory)
+    return memory
+  }
   let n = 0
 
   const save = (r: LLMRequest) => {
@@ -173,7 +181,11 @@ export function startMockLLM(opts: { port?: number; log: string }) {
         break
     }
 
-    if (r.kind === 'banter') return ok(r, JSON.stringify({ chat: nextLine() }))
+    const brain = r.behaviour === 'brain'
+    const prompt = r.messages.at(-1)!.content
+    if (r.kind === 'banter') {
+      return ok(r, JSON.stringify({ chat: brain ? say(prompt, r.seat, 'banter', talkOf(r.user), Math.random) : nextLine() }))
+    }
 
     const all = notesFor(r)
     if (r.kind === 'reflection') {
@@ -193,8 +205,8 @@ export function startMockLLM(opts: { port?: number; log: string }) {
     const note = all[t % all.length]
     r.notes = [note]
     const body = JSON.stringify({
-      thinking: r.behaviour === 'brain' ? 'taking the option the maths ranks first' : `mock-think ${r.behaviour}`, action: d.action, amount: d.amount,
-      plan: 'keep the pot small', chat: t % 3 === 0 ? nextLine() : '',
+      thinking: brain ? think(prompt, r.seat, d, Math.random) : `mock-think ${r.behaviour}`, action: d.action, amount: d.amount,
+      plan: 'keep the pot small', chat: brain ? say(prompt, r.seat, 'decision', talkOf(r.user), Math.random, d) : t % 3 === 0 ? nextLine() : '',
       ...(r.text.includes('memory_save')
         ? { memory_save: note.text, memory_category: note.subject === 'table' ? 'strategy' : note.subject === 'self' ? 'mistake' : 'opponent' }
         : { memory: [{ about: note.about, note: note.text }] }),
