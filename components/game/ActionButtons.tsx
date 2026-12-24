@@ -8,20 +8,13 @@ interface Props {
   gameState:  ClientGameState
   playerId:   string
   connected:  boolean
+  timedOut?:  boolean
   onAction:   (action: PlayerAction, amount?: number) => void
   onLeave:    () => void
 }
 
 export function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
-}
-
-function Key({ children }: { children: string }) {
-  return (
-    <kbd aria-hidden className="absolute z-10 right-1.5 bottom-1 hidden lg:pointer-fine:block rounded bg-black/55 px-1 font-game font-bold text-[10px] leading-[14px] text-white/90">
-      {children}
-    </kbd>
-  )
 }
 
 function ImageButton({ name, label, shortcut, onClick, disabled, pressed, dim, children }: {
@@ -59,7 +52,6 @@ function ImageButton({ name, label, shortcut, onClick, disabled, pressed, dim, c
           {children}
         </span>
       )}
-      <Key>{shortcut}</Key>
     </button>
   )
 }
@@ -93,7 +85,29 @@ function useHoldRepeat(callback: () => void, initialDelay = 400, repeatInterval 
   }
 }
 
-export function ActionButtons({ gameState, playerId, connected, onAction, onLeave }: Props) {
+const joinNames = new Intl.ListFormat('en-GB', { type: 'conjunction' })
+
+function FoldedNote({ gameState, playerId, timedOut }: { gameState: ClientGameState; playerId: string; timedOut?: boolean }) {
+  const over = gameState.phase === 'showdown'
+  const winnerIds = new Set(gameState.winners?.map(w => w.playerId))
+  const names = gameState.players
+    .filter(p => p.id !== playerId && p.isActive && !p.folded && (!over || winnerIds.has(p.id)))
+    .map(p => p.name)
+  const one = names.length === 1
+  const rest = over ? (one ? 'wins this hand' : 'win this hand') : (one ? 'is still playing' : 'are still playing')
+  return (
+    <div role="status" className="h-12 sm:h-14 flex items-center justify-center">
+      <div className="rounded-xl bg-[rgba(18,9,31,0.85)] px-4 py-1 sm:py-1.5 text-center font-game font-semibold leading-tight">
+        <p className={`text-[14px] sm:text-[16px] ${timedOut ? 'text-amber-200' : 'text-white'}`}>
+          {timedOut ? 'Time ran out, so you folded.' : 'You folded.'} You are back next hand.
+        </p>
+        {names.length > 0 && <p className="mt-0.5 text-[12px] sm:text-[14px] text-balance text-white/80">{joinNames.format(names)} {rest}</p>}
+      </div>
+    </div>
+  )
+}
+
+export function ActionButtons({ gameState, playerId, connected, timedOut, onAction, onLeave }: Props) {
   const player = gameState.players.find(p => p.id === playerId)
   if (!player) return null
 
@@ -118,14 +132,17 @@ export function ActionButtons({ gameState, playerId, connected, onAction, onLeav
   const turnPlayer = gameState.players[gameState.currentTurnIdx]
   const betting = !gameState.runout && !['waiting', 'showdown', 'ended'].includes(gameState.phase)
 
-  if (turnPlayer?.id !== playerId || !betting || player.folded) {
+  if (player.folded && !['waiting', 'ended'].includes(gameState.phase)) {
+    return <FoldedNote gameState={gameState} playerId={playerId} timedOut={timedOut} />
+  }
+
+  if (turnPlayer?.id !== playerId || !betting) {
     return (
       <div className="h-12 sm:h-14 flex items-center justify-center">
         <p className="font-game font-semibold text-[13px] text-white/80 text-center">
           {gameState.phase === 'showdown' ? 'Showdown'
             : gameState.phase === 'ended' ? 'Game over'
             : gameState.phase === 'waiting' ? 'Dealing…'
-            : player.folded ? 'You folded this hand'
             : gameState.runout ? 'All-in. Dealing the rest of the board…'
             : player.stack === 0 ? 'You are all-in. Good luck!'
             : `Waiting for ${turnPlayer?.name ?? 'the table'}…`}
@@ -149,6 +166,21 @@ export function ActionButtons({ gameState, playerId, connected, onAction, onLeav
 const CONFIRM_MS = 4000
 const BOUNCE_MS  = 350
 const SETTLE_MS  = 400
+
+function swallowNextClick() {
+  const done = () => {
+    window.removeEventListener('click', swallow, true)
+    window.removeEventListener('pointerdown', done, true)
+  }
+  const swallow = (e: MouseEvent) => {
+    if (e.detail === 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    done()
+  }
+  window.addEventListener('click', swallow, true)
+  window.addEventListener('pointerdown', done, true)
+}
 
 function ActionBar({ gameState, legal, stack, connected, onAction }: {
   gameState: ClientGameState
@@ -189,6 +221,28 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
   }, [sent])
 
   const raiseForm = useRef<HTMLFormElement>(null)
+  const buttonRow = useRef<HTMLDivElement>(null)
+  const anythingOpen = !!showRaise || armedAt > 0 || foldArmed
+
+  function closeAll() {
+    setShowRaise(false)
+    setArmedAt(0)
+    setFoldArmed(false)
+    setHint('')
+  }
+
+  useEffect(() => {
+    if (!anythingOpen) return
+    function onOutside(e: PointerEvent) {
+      const at = e.target as Element
+      if (raiseForm.current?.contains(at) || buttonRow.current?.contains(at)) return
+      if (showRaise && !at.closest('[aria-label*="chat" i]')) swallowNextClick()
+      closeAll()
+    }
+    window.addEventListener('pointerdown', onOutside, true)
+    return () => window.removeEventListener('pointerdown', onOutside, true)
+  }, [anythingOpen, showRaise])
+
   const { callAmount, canCheck, canCall, canRaise, maxRaiseTo } = legal
   const allInIsCall = !canRaise && canCall && callAmount >= stack
   const locked   = sent || !connected
@@ -210,7 +264,7 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
 
   const fold = () => {
     if (canCheck && !foldArmed) {
-      if (settled) { setFoldArmed(true); setHint('Checking is free. Press fold again if you really want out.') }
+      if (settled) { setArmedAt(0); setFoldArmed(true); setHint('Checking is free. Press fold again if you really want out.') }
       return
     }
     act('fold')
@@ -218,14 +272,14 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
   const pass = () => { if (canPass) act(canCheck ? 'check' : 'call') }
   const toggleRaise = (by: 'mouse' | 'key') => {
     if (locked) return
+    closeAll()
     if (!canRaise) { setHint(whyNoRaise); return }
-    setArmedAt(0)
     setShowRaise(v => v ? false : by)
   }
   function allIn() {
     if (!canAllIn) return
     if (!settled) return
-    if (!armedAt) { setShowRaise(false); setArmedAt(Date.now()); return }
+    if (!armedAt) { closeAll(); setArmedAt(Date.now()); return }
     if (Date.now() - armedAt < BOUNCE_MS) return
     if (allInIsCall) act('call')
     else act('raise', maxRaiseTo)
@@ -234,7 +288,7 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
-      if (e.key === 'Escape') { setShowRaise(false); setArmedAt(0); return }
+      if (e.key === 'Escape') { closeAll(); return }
       if (isTyping(e.target) && !(e.target as HTMLElement).dataset.amount) return
       const placeRaise = () => raiseForm.current?.requestSubmit()
       const run = { f: fold, c: pass, r: showRaise ? placeRaise : () => toggleRaise('key'), a: allIn }[e.key.toLowerCase()]
@@ -247,8 +301,8 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
   })
 
   return (
-    <>
-      <div className={`flex gap-1.5 sm:gap-4 w-full max-w-2xl mx-auto ${showRaise ? 'invisible' : ''}`}>
+    <div className="relative">
+      <div ref={buttonRow} className={`flex gap-1.5 sm:gap-4 w-full max-w-2xl mx-auto ${showRaise ? 'invisible' : ''}`}>
         <ImageButton name="fold" label="Fold" shortcut="F" onClick={fold} disabled={locked}>{foldArmed ? 'SURE?' : 'FOLD'}</ImageButton>
 
         <ImageButton
@@ -271,7 +325,7 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
       <p className="sr-only" role="status">{armedAt ? `Press all in again to bet all ${stack.toLocaleString()} chips` : ''}</p>
 
       {hint && (
-        <p role="alert" className="absolute z-20 bottom-full mb-1.5 left-1/2 -translate-x-1/2 w-max max-w-[92vw] rounded-lg border border-amber-300/50 bg-[#33230a] px-3.5 py-2 font-game font-semibold text-[14px] text-amber-100 shadow-[0_6px_24px_rgba(0,0,0,0.6)] animate-fade-up">
+        <p role="alert" className="absolute z-20 bottom-full mb-7 left-1/2 -translate-x-1/2 w-max max-w-[92vw] rounded-lg border border-amber-300/50 bg-[#33230a] px-3.5 py-2 font-game font-semibold text-[14px] text-amber-100 shadow-[0_6px_24px_rgba(0,0,0,0.6)] animate-fade-up">
           {hint}
         </p>
       )}
@@ -287,7 +341,7 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
           onCancel={() => setShowRaise(false)}
         />
       )}
-    </>
+    </div>
   )
 }
 
@@ -334,7 +388,6 @@ function AllInButton({ armed, stack, isCall, disabled, onClick }: {
             {armed && <span aria-hidden className="gem-fuse" style={{ animationDuration: `${CONFIRM_MS}ms` }} />}
           </span>
         </span>
-        <Key>A</Key>
       </button>
     </div>
   )
@@ -385,34 +438,37 @@ function RaisePanel({ form, gameState, legal, focusAmount, disabled, onRaise, on
   const incrementBind = useHoldRepeat(() => setRaiseAmount(a => snap(a + bb)))
 
   const amount = clamp(raiseAmount)
-  const stepBtn = 'shrink-0 w-10 h-10 active:scale-90 transition-transform select-none touch-none bg-contain bg-center bg-no-repeat'
+  const span = maxRaise - minRaise
+  const fill = span > 0 ? (amount - minRaise) / span : 1
+  const stepBtn = 'shrink-0 w-11 h-11 sm:w-12 sm:h-12 active:scale-90 hover:brightness-110 transition select-none touch-none bg-contain bg-center bg-no-repeat'
 
   return (
     <form
       ref={form}
       role="group"
       aria-label="Raise"
+      data-raise-box
       onSubmit={submit}
-      className="absolute z-20 inset-x-0 bottom-0 mx-auto w-full max-w-md lg:max-w-4xl flex flex-wrap items-center gap-2 lg:gap-3 rounded-xl border-2 border-[#FFD700]/50 bg-[#12091f] p-2 shadow-[0_-8px_32px_rgba(0,0,0,0.7)] animate-fade-up"
+      className="absolute z-20 inset-x-0 -bottom-1.5 mx-auto w-full max-w-xl lg:max-w-6xl flex flex-wrap lg:flex-nowrap items-center gap-x-3 xl:gap-x-4 gap-y-2 rounded-2xl border-2 border-[#FFD700]/60 bg-[#12091f] px-2 sm:px-3 pt-2 lg:pt-7 pb-1 shadow-[0_-8px_32px_rgba(0,0,0,0.7)] animate-fade-up"
     >
-      <div className="flex gap-1.5 w-full lg:w-auto">
+      <div className="flex gap-2 w-full lg:w-auto">
         {presets.map(p => (
           <button
             key={p.label}
             type="button"
             aria-pressed={raiseAmount === p.amount}
             onClick={() => setRaiseAmount(p.amount)}
-            className={`flex-1 h-9 px-3 rounded-lg border-2 font-game font-bold text-[12px] whitespace-nowrap transition-colors
+            className={`flex-1 h-11 sm:h-12 px-3 xl:px-4 rounded-xl border-2 font-game font-bold text-[14px] sm:text-[15px] whitespace-nowrap transition active:scale-95
               ${raiseAmount === p.amount
                 ? 'bg-[#FFD700]/25 border-[#FFD700] text-[#FFD700]'
-                : 'bg-black/50 border-white/25 text-white/85 hover:border-[#FFD700]/60'}`}
+                : 'bg-black/50 border-white/30 text-white/90 hover:border-[#FFD700]/70'}`}
           >
             {p.label}
           </button>
         ))}
       </div>
 
-      <div className="flex items-center gap-2 w-full lg:w-auto lg:flex-1">
+      <div className="flex items-center gap-2 sm:gap-3 w-full lg:w-auto lg:flex-1 min-w-0">
         <button type="button" aria-label="Lower the raise" {...decrementBind} className={stepBtn} style={{ backgroundImage: 'url(/images/btn-minus.png)' }} />
         <input
           type="range"
@@ -425,7 +481,8 @@ function RaisePanel({ form, gameState, legal, focusAmount, disabled, onRaise, on
             const v = Number(e.target.value)
             setRaiseAmount(v + bb > maxRaise ? maxRaise : v)
           }}
-          className="flex-1 min-w-0 h-10 bg-transparent accent-[#FFD700] cursor-pointer focus-visible:outline-2!"
+          className="raise-range flex-1 min-w-0 h-12"
+          style={{ '--fill': fill } as React.CSSProperties}
         />
         <button type="button" aria-label="Increase the raise" {...incrementBind} className={stepBtn} style={{ backgroundImage: 'url(/images/btn-plus.png)' }} />
         <input
@@ -442,16 +499,16 @@ function RaisePanel({ form, gameState, legal, focusAmount, disabled, onRaise, on
             if (!isNaN(val) && val >= 0) setRaiseAmount(val)
           }}
           onBlur={() => setRaiseAmount(clamp)}
-          className="w-24 h-10 bg-black/70 border-2 border-[#FFD700]/40 rounded-lg px-2 text-white font-game font-bold text-[16px] text-center tabular-nums
+          className="w-28 sm:w-36 lg:w-32 xl:w-36 h-12 sm:h-13 bg-black/70 border-2 border-[#FFD700]/50 rounded-xl px-2 text-[#FFD700] font-game font-bold text-[22px] sm:text-[26px] text-center tabular-nums
                      focus:outline-none focus:border-[#FFD700]"
         />
       </div>
 
-      <div className="flex gap-2 w-full lg:w-auto">
+      <div className="flex gap-2 w-full lg:w-auto mt-5 lg:mt-0">
         <button
           type="submit"
           disabled={disabled}
-          className="relative flex-1 lg:flex-none lg:w-48 h-11 rounded-lg bg-center bg-[length:100%_100%] font-pixel text-[9px] text-white [text-shadow:0_1px_0_#000,0_0_4px_#000,0_0_4px_#000]
+          className="relative flex-1 lg:flex-none lg:w-52 xl:w-64 h-12 sm:h-14 rounded-lg bg-center bg-[length:100%_100%] font-pixel text-[11px] sm:text-[12px] text-white [text-shadow:0_1px_0_#000,0_0_4px_#000,0_0_4px_#000]
                      active:scale-95 transition hover:brightness-110 disabled:opacity-40"
           style={{ backgroundImage: 'url(/images/buttons/raise-btn.webp)' }}
         >
@@ -460,7 +517,7 @@ function RaisePanel({ form, gameState, legal, focusAmount, disabled, onRaise, on
         <button
           type="button"
           onClick={onCancel}
-          className="h-11 px-4 rounded-lg bg-black/60 border border-white/30 font-game font-bold text-[13px] text-white/90 hover:bg-white/10 transition active:scale-95"
+          className="h-12 sm:h-14 px-4 rounded-xl bg-black/60 border border-white/30 font-game font-bold text-[14px] text-white/90 hover:bg-white/10 transition active:scale-95"
         >
           Cancel
         </button>

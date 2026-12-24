@@ -121,6 +121,7 @@ export const PlayerSeat = memo(function PlayerSeat({ player, side, isActive, isD
   }, [player.cards.length])
 
   const out    = !player.isActive || !!isBusted
+  const folded = !out && player.folded
   const allIn  = !out && !player.folded && player.stack === 0 && player.totalBet > 0
   const status = out ? 'OUT' : player.folded ? 'FOLDED' : isThinking ? 'THINKING' : allIn ? 'ALL-IN' : isActive ? (isSelf ? 'YOUR TURN' : 'TURN') : null
   const statusColor = out || player.folded ? 'text-red-300 border-red-400/40'
@@ -133,11 +134,12 @@ export const PlayerSeat = memo(function PlayerSeat({ player, side, isActive, isD
       data-seat={player.name}
       role="group"
       aria-label={`${player.name}${isSelf ? ' (you)' : ''}, ${player.stack.toLocaleString()} chips${status ? `, ${status.toLowerCase()}` : ''}${isDealer ? ', dealer' : ''}`}
+      data-self={isSelf || undefined}
       className="relative flex flex-col items-center"
     >
       {chatMessage && <ChatBubble message={chatMessage} side={side} />}
 
-      <div className={`relative ${player.folded || out ? 'opacity-60' : ''}`}>
+      <div className={`relative transition-[opacity,filter] duration-300 ${folded ? 'opacity-45 grayscale' : out ? 'opacity-60' : ''}`}>
         {isActive && <span aria-hidden className="absolute inset-0 rounded-full glow-green" />}
         <Avatar player={player} meta={meta} isSelf={isSelf} isActive={isActive} />
 
@@ -152,24 +154,31 @@ export const PlayerSeat = memo(function PlayerSeat({ player, side, isActive, isD
         )}
       </div>
 
-      {status && (
+      {status && !folded && (
         <span className={`absolute z-20 top-[calc(var(--avatar)-15px)] h-[15px] px-1.5 rounded bg-[rgba(12,6,24,0.92)] border ${statusColor}
           font-game font-bold text-[10px] leading-[13px] tracking-wide whitespace-nowrap ${isThinking || isActive ? 'animate-pulse' : ''}`}>
           {status}
         </span>
       )}
 
-      <div className={`flex justify-center gap-[calc(var(--k)*4)] mt-px ${player.folded ? 'opacity-40' : ''}`}>
-        {player.cards.length === 0 && <div className={`${cardSize} aspect-[5/7]`} />}
-        {player.cards.map((card, i) => (
-          <div key={i} className={skipAnimation[i] ? '' : 'animate-deal'} style={skipAnimation[i] ? undefined : { animationDelay: `${i * 100}ms` }}>
-            <PlayingCard
-              card={card}
-              mark={winning && card !== '??' ? (winning.has(cardKey(card)) ? 'win' : 'dim') : undefined}
-              className={cardSize}
-            />
-          </div>
-        ))}
+      <div className="relative mt-px">
+        <div className={`flex justify-center gap-[calc(var(--k)*4)] transition-[opacity,filter] duration-300 ${player.folded ? 'opacity-40 grayscale' : ''}`}>
+          {player.cards.length === 0 && <div className={`${cardSize} aspect-[5/7]`} />}
+          {player.cards.map((card, i) => (
+            <div key={i} className={skipAnimation[i] ? '' : 'animate-deal'} style={skipAnimation[i] ? undefined : { animationDelay: `${i * 100}ms` }}>
+              <PlayingCard
+                card={card}
+                mark={winning && !folded && card !== '??' ? (winning.has(cardKey(card)) ? 'win' : 'dim') : undefined}
+                className={cardSize}
+              />
+            </div>
+          ))}
+        </div>
+        {folded && (
+          <span className="absolute z-10 inset-0 m-auto w-max h-max -rotate-6 rounded border-2 border-red-400 bg-[rgba(40,6,14,0.94)] px-1.5 py-1 font-pixel text-(length:--pixel-text) leading-none text-red-200 shadow-[0_2px_10px_rgba(0,0,0,0.6)]">
+            FOLDED
+          </span>
+        )}
       </div>
 
       <div className={`relative z-10 -mt-1 flex flex-col items-center px-2 sm:px-3 py-1 rounded-lg border transition-colors
@@ -181,7 +190,7 @@ export const PlayerSeat = memo(function PlayerSeat({ player, side, isActive, isD
             : isSelf
               ? 'bg-[rgba(81,46,123,0.95)] border-[#FFD700]/40'
               : 'bg-[rgba(81,46,123,0.95)] border-white/10'
-        }`}
+        } ${folded ? 'brightness-60 grayscale-50' : ''}`}
       >
         <SeatName name={player.name} className={`max-w-full ${isSelf ? 'text-[#FFD700]' : 'text-[#ffe680]'}`} />
         <div className="flex items-center gap-1">

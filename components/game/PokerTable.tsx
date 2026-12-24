@@ -89,7 +89,10 @@ export function PokerTable({ gameState, playerId, connected, thinkingId, winners
     const [top] = wins
     const verb = top.playerId === playerId ? 'win' : 'wins'
     if (!top.best) {
-      return { result: { who: `${nameOf(top.playerId)} ${verb}`, hand: 'Everyone else folded' }, winning: null }
+      const iFolded = players.some(p => p.id === playerId && p.folded)
+      const headsUp = players.filter(p => p.isActive).length === 2
+      const hand = !iFolded ? 'Everyone else folded' : headsUp ? 'You folded' : 'You and the others folded'
+      return { result: { who: `${nameOf(top.playerId)} ${verb}`, hand }, winning: null }
     }
     return {
       result: split
@@ -183,7 +186,7 @@ export function PokerTable({ gameState, playerId, connected, thinkingId, winners
       </div>
 
       <div className="relative shrink-0 pt-1 pb-1.5 sm:pb-2 space-y-1.5">
-        <div className="h-4">
+        <div className="relative z-30 h-4 px-3 pointer-events-none">
           {turnTimer && phase !== 'ended' && (
             <TurnTimer
               timer={turnTimer}
@@ -194,7 +197,7 @@ export function PokerTable({ gameState, playerId, connected, thinkingId, winners
         </div>
         {foldWin ? (
           <FoldWinBar key={handKey} {...next} />
-        ) : late && betting && !myTurn ? (
+        ) : late === 'checked' && betting && !myTurn ? (
           <div className="h-12 sm:h-14 flex items-center justify-center">
             <p role="status" className="rounded-lg border border-amber-300/50 bg-[#33230a] px-3.5 py-2 font-game font-semibold text-[14px] leading-tight text-amber-100 text-center">
               Time ran out, so you {late}
@@ -205,6 +208,7 @@ export function PokerTable({ gameState, playerId, connected, thinkingId, winners
             gameState={gameState}
             playerId={playerId}
             connected={connected}
+            timedOut={late === 'folded'}
             onAction={onAction}
             onLeave={onLeave}
           />

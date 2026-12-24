@@ -390,6 +390,56 @@ input[type='number'] {
   100% { opacity: 0; transform: translate(calc(var(--x) * 1.25), calc(var(--y) + 34px)) scale(0.9) rotate(280deg); }
 }
 
+.raise-range {
+  --thumb: 34px;
+  --track: linear-gradient(90deg, #E08900, #FFD700) 0 / calc(var(--fill) * (100% - var(--thumb)) + var(--thumb) / 2) 100% no-repeat, #2c2140;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+.raise-range::-webkit-slider-runnable-track {
+  height: 14px;
+  border-radius: 7px;
+  background: var(--track);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+.raise-range::-moz-range-track {
+  height: 14px;
+  border-radius: 7px;
+  background: var(--track);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+.raise-range::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: -10px;
+  border: 3px solid #fff3b0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #FFE27A, #F0A500);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+}
+.raise-range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 3px solid #fff3b0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #FFE27A, #F0A500);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+}
+.raise-range:focus-visible {
+  outline: 2px solid #FFD700;
+  border-radius: 10px;
+}
+.game-scene [data-self] {
+  transition: translate 0.25s ease-out;
+}
+@media (max-width: 639px) {
+  .game-scene:has([data-raise-box]) [data-self] { translate: 0 -34px; }
+}
+
 @keyframes slide-in-right {
   0%   { transform: translateX(120%); opacity: 0; }
   100% { transform: translateX(0); opacity: 1; }
