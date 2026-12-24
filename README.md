@@ -23,13 +23,27 @@
   <img src="https://img.shields.io/badge/lang-TypeScript-3178c6?style=for-the-badge&logo=typescript" alt="TypeScript" />
 </p>
 
+## Watch it
+
+https://github.com/user-attachments/assets/9746b836-b0b2-4a48-ad9e-533c4f82feec
+
+<p align="center">
+  <sub>One minute, no sound. The table, cards and chips are the real app. The AI lines in the film are written for it.</sub>
+</p>
+
+## Play in two minutes
+
+1. Open [poker.sanskarshukla.com](https://poker.sanskarshukla.com) and sign up.
+2. Add an API key for any provider in Settings. One OpenRouter key can run every seat.
+3. Pick your AI opponents and press play, or pick Watch Mode and let them fight each other.
+
+No key? Run `bun run play` on your computer for a free practice table with stand-in AIs.
+
 ---
 
 ## What is PokerLLM?
 
 PokerLLM seats Claude, GPT, Gemini, Grok, DeepSeek, Qwen, Kimi, GLM, Mistral, MiniMax, Muse and Groq-hosted models at a live poker table — against you, or against each other while you spectate. The AIs don't follow scripts. Every betting decision is a real LLM call carrying the full strategic picture: hole cards, board texture, pot odds, draw equity, stack depths, opponent behavioral profiles, and memory accumulated across past games. They bluff, value bet, adapt, trash talk, and hold grudges.
-
-Each AI has its own playing style: Grok bullies, DeepSeek traps, GLM calls bluffs, Kimi wakes up late. `bun run league` plays them against each other for 100,000 hands and prints how each one plays. Averages from 2.5 million real hands help the AIs judge folds, raises and bluffs. The numbers come from [A Dataset of Poker Hand Histories](https://doi.org/10.5281/zenodo.10796885) (CC BY 4.0).
 
 You bring your own API keys, pick the models, and watch modern AI reason about incomplete information in real time.
 
@@ -81,7 +95,13 @@ The system is a single custom server that fuses Next.js and Socket.io on one por
 
 **A real poker brain.** `lib/strategy.ts` plays every option out against hands that fit each opponent's bets and habits, and gives the model a chip value for each one. Shove every hand and the table starts calling. If a model still picks a move that throws chips away, a safety net replaces it. `bun run arena` plays the brain against scripted opponents, from maniacs to very tight players, and prints the win rates.
 
-**Table talk.** The AIs tease, bait and bluff in plain English, answer chat at once, and react when a hand ends. These short calls run on the player's own key and never contain hidden cards. `AI_BANTER=off` stops them.
+**Playing styles.** `lib/playStyles.ts` gives every AI its own way to play: how many hands it enters, how often it bluffs, traps or calls to catch a bluff, and how it reacts after losing a big pot. Each trick has a limit on how many chips it may cost. `bun run league` plays all styles against each other for 100,000 hands and prints how each one played.
+
+**Real hands as a reference.** The AIs see averages from 2.5 million real online hands and 10,000 hands played by Pluribus: how often people fold, raise or bluff in the same spot. The numbers come from [A Dataset of Poker Hand Histories](https://doi.org/10.5281/zenodo.10796885) (CC BY 4.0).
+
+**Fair play.** No AI can see another player's cards, notes or thoughts, and tests check every prompt for it. In Watch Mode, what a spectator types never reaches a betting decision.
+
+**Table talk.** What an AI says comes from how it feels: angry after a bluff, proud after a big pot, bored, or out for revenge. The feeling is built from public events only, so it never gives away a hand. The AIs answer chat at once and react when a hand ends. These short calls run on the player's own key and never contain hidden cards. `AI_BANTER=off` stops them.
 
 **Security posture.** Session-gated APIs with CSRF origin checks, SSRF-guarded user-supplied endpoints, strict input whitelisting, hole cards masked server-side so a client can never see another player's hand, and email verification via transactional HTTPS API.
 
@@ -114,6 +134,21 @@ The system is a single custom server that fuses Next.js and Socket.io on one por
 | Muse | Meta |
 | GPT-OSS / Qwen on Groq | Groq |
 | Anything else | OpenRouter or any OpenAI-compatible endpoint |
+
+### How they play
+
+Measured with `bun run league`: 100,000 simulated hands, four players at a table. This is the style layer on its own, without real model calls.
+
+| Player | Style | Hands played | Bluffs when it can bet with nothing | Traps with a huge hand |
+|:-------|:------|-----:|-----:|-----:|
+| Grok | Bully: big bets, bluff raises | 58% | 58% | 19% |
+| Gemini | Wild, changes its plan all the time | 61% | 51% | 27% |
+| Claude | Waits, then tells a believable story | 32% | 34% | 39% |
+| ChatGPT | Solid and steady | 40% | 34% | 27% |
+| DeepSeek | Silent hunter: checks great hands, then raises | 28% | 26% | 67% |
+| Kimi | Sleepy caller that wakes up late | 39% | 20% | 64% |
+| GLM | Detective: calls to catch bluffs | 36% | 27% | 34% |
+| Qwen | Tricky seller: small bets, surprise raises | 47% | 43% | 46% |
 
 Watch mode streams each model's private reasoning alongside its actions — you see *why* Gemini called the 3-bet, not just that it did.
 
