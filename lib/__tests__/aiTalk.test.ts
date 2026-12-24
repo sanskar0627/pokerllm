@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createGame, dealHoleCards } from '@/lib/gameEngine'
 import { AI_PERSONALITIES, REFLECT_SYSTEM, buildBanterSystem, buildSystemPrompt } from '@/lib/aiPersonas'
 import { buildBanterPrompt, pickSpeaker, pickTarget, talkCue, wantsReply } from '@/lib/aiTalk'
+import { addChatMessage, isRepetitiveChat } from '@/lib/aiMemory'
 import { AI_MODELS, type GameState } from '@/types/poker'
 
 const table = (): GameState => {
@@ -108,4 +109,34 @@ test('a line for another player is not everybody else\'s to answer', () => {
   const s = table()
   const chat = [{ playerName: 'Sanskar', message: 'grok you are scared' }]
   assert.doesNotMatch(talkCue(s, seat(s, 'Claude'), chat), /Answer that first/)
+})
+
+test('the chat prompt says what happened and quotes the line to answer', () => {
+  const s = table()
+  const played: GameState = { ...s, log: [
+    { playerId: 'grok', action: 'raise', amount: 640, total: 640, phase: 'preflop', ts: 1 },
+    { playerId: 'claude', action: 'fold', amount: 0, phase: 'preflop', ts: 2 },
+  ] }
+  const text = buildBanterPrompt(played, seat(played, 'Gemini'), 'chat', [
+    { playerName: 'Gemini', message: 'my turn soon' }, { playerName: 'Sanskar', message: 'do all in i will give you 700' }])
+  assert.match(text, /THIS HAND SO FAR\n- Grok raised to 640 \(before the flop\)\n- Claude folded/)
+  assert.match(text, /Answer Sanskar, who just said: "do all in i will give you 700"/)
+  assert.match(text, /do not stay silent/)
+  assert.match(text, /LINES YOU ALREADY SAID[^\n]*\n"my turn soon"/)
+})
+
+test('an AI may not repeat itself or copy a line from the table', () => {
+  const id = 'repeat-check'
+  const add = (playerName: string, message: string) => addChatMessage(id, { id: message, playerId: playerName, playerName, message, ts: 1 })
+  add('Grok', 'that raise was huge for a bad hand')
+  assert.ok(isRepetitiveChat(id, 'Grok', 'huge raise for such a bad hand'))
+  assert.ok(isRepetitiveChat(id, 'Qwen', 'that raise was huge for a bad hand lol'))
+  assert.ok(!isRepetitiveChat(id, 'Qwen', 'you folded a pair, I saw your face'))
+})
+
+test('one answer to an open question is enough', () => {
+  const s = table()
+  const chat = [{ playerName: 'Sanskar', message: 'who is winning' }]
+  assert.match(talkCue(s, seat(s, 'Claude'), chat), /Answer that first/)
+  assert.doesNotMatch(talkCue(s, seat(s, 'Claude'), [...chat, { playerName: 'Grok', message: 'me, by 900' }]), /Answer that first/)
 })

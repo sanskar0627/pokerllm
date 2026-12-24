@@ -200,17 +200,20 @@ export function recentLinesBy(gameId: string, playerName: string, count: number)
 
 const chatWords = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, '').split(/\s+/).filter(Boolean)
 
+function sameness(a: string, b: string): number {
+  const mine = chatWords(a), theirs = chatWords(b)
+  const long = new Set(mine.filter(w => w.length > 2)), other = new Set(theirs.filter(w => w.length > 2))
+  if (long.size === 0 || other.size === 0) return mine.join(' ') === theirs.join(' ') ? 1 : 0
+  let shared = 0
+  for (const w of long) if (other.has(w)) shared++
+  return shared / Math.min(long.size, other.size)
+}
+
 export function isRepetitiveChat(gameId: string, playerName: string, message: string): boolean {
-  const mine = chatWords(message)
-  const long = new Set(mine.filter(w => w.length > 2))
-  return recentLinesBy(gameId, playerName, 6).some(prev => {
-    const theirs = chatWords(prev)
-    const other = new Set(theirs.filter(w => w.length > 2))
-    if (long.size === 0 || other.size === 0) return mine.join(' ') === theirs.join(' ')
-    let shared = 0
-    for (const w of long) if (other.has(w)) shared++
-    return shared / Math.min(long.size, other.size) >= 0.6
-  })
+  if (recentLinesBy(gameId, playerName, 10).some(prev => sameness(message, prev) >= 0.6)) return true
+  const words = chatWords(message).length
+  return getChat(gameId).slice(-20).some(({ message: prev }) =>
+    sameness(message, prev) >= 0.8 && Math.abs(chatWords(prev).length - words) <= 2)
 }
 
 function mirror(key: string, value: () => unknown): void {

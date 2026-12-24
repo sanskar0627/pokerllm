@@ -576,7 +576,7 @@ async function tableTalk(gameId: string, io: Server, trigger: BanterTrigger): Pr
       if (!state || state.phase === 'ended' || viewerCount(gameId, io) === 0) return
       const speaker = pickSpeaker(state, why, getChat(gameId))
       if (!speaker) return
-      const line = await banter(state, speaker, why)
+      const line = await banter(state, speaker, why) ?? (why === 'chat' && n === 0 ? await banter(state, speaker, why) : null)
       const now = getGame(gameId)
       if (!line || !now || now.phase === 'ended') return
       say(gameId, io, speaker, line)
