@@ -65,9 +65,10 @@ interface Props {
   onAction:       (action: PlayerAction, amount?: number) => void
   onNextRound:    () => void
   onLeave:        () => void
+  onRaiseOpen?:   () => void
 }
 
-export function PokerTable({ gameState, playerId, connected, thinkingId, winners, aiReflections, chatBubbles, turnTimer, autoDeal, onToggleAuto, onAction, onNextRound, onLeave }: Props) {
+export function PokerTable({ gameState, playerId, connected, thinkingId, winners, aiReflections, chatBubbles, turnTimer, autoDeal, onToggleAuto, onAction, onNextRound, onLeave, onRaiseOpen }: Props) {
   const { players, dealerIdx, currentTurnIdx, communityCards, phase } = gameState
   const self = players.find(p => p.id === playerId)
   const settled = phase === 'showdown' && !!winners?.length
@@ -211,6 +212,7 @@ export function PokerTable({ gameState, playerId, connected, thinkingId, winners
             timedOut={late === 'folded'}
             onAction={onAction}
             onLeave={onLeave}
+            onRaiseOpen={onRaiseOpen}
           />
         )}
       </div>

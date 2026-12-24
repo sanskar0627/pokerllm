@@ -11,6 +11,7 @@ interface Props {
   timedOut?:  boolean
   onAction:   (action: PlayerAction, amount?: number) => void
   onLeave:    () => void
+  onRaiseOpen?: () => void
 }
 
 export function isTyping(target: EventTarget | null): boolean {
@@ -107,7 +108,7 @@ function FoldedNote({ gameState, playerId, timedOut }: { gameState: ClientGameSt
   )
 }
 
-export function ActionButtons({ gameState, playerId, connected, timedOut, onAction, onLeave }: Props) {
+export function ActionButtons({ gameState, playerId, connected, timedOut, onAction, onLeave, onRaiseOpen }: Props) {
   const player = gameState.players.find(p => p.id === playerId)
   if (!player) return null
 
@@ -159,6 +160,7 @@ export function ActionButtons({ gameState, playerId, connected, timedOut, onActi
       stack={player.stack}
       connected={connected}
       onAction={onAction}
+      onRaiseOpen={onRaiseOpen}
     />
   )
 }
@@ -182,12 +184,13 @@ function swallowNextClick() {
   window.addEventListener('pointerdown', done, true)
 }
 
-function ActionBar({ gameState, legal, stack, connected, onAction }: {
+function ActionBar({ gameState, legal, stack, connected, onAction, onRaiseOpen }: {
   gameState: ClientGameState
   legal:     LegalActions
   stack:     number
   connected: boolean
   onAction:  Props['onAction']
+  onRaiseOpen?: () => void
 }) {
   const [showRaise, setShowRaise] = useState<false | 'mouse' | 'key'>(false)
   const [armedAt, setArmedAt] = useState(0)
@@ -274,6 +277,7 @@ function ActionBar({ gameState, legal, stack, connected, onAction }: {
     if (locked) return
     closeAll()
     if (!canRaise) { setHint(whyNoRaise); return }
+    if (!showRaise) onRaiseOpen?.()
     setShowRaise(v => v ? false : by)
   }
   function allIn() {

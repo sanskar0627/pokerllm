@@ -112,6 +112,7 @@ export default function GamePage({ params }: Props) {
 
   const [chatOpen, setChatOpen] = useState(false)
   const [chatShrunk, toggleChatShrunk] = useStoredFlag('pokerllm:chat-small-v2', false)
+  const closeChat = useCallback(() => setChatOpen(false), [])
   const [chatTall, setChatTall] = useState(false)
   const [chatToggled, setChatToggled] = useState(false)
   const chatInstant = !chatToggled && !!chatLog.at(-1)?.past
@@ -173,7 +174,7 @@ export default function GamePage({ params }: Props) {
       <RoomBackground first />
       <div className="absolute inset-0 bg-black/35" />
 
-      <div className={`relative ${(winners && winners[0]?.handName !== 'Last Standing') || gameState.phase === 'ended' ? 'z-40' : 'z-10'} h-full flex flex-col px-2 sm:px-4 pt-1.5 sm:pt-2 animate-scene-in`}>
+      <div className={`relative ${(winners && winners[0]?.handName !== 'Last Standing') || gameState.phase === 'ended' ? (chatOpen ? 'z-10 lg:z-40' : 'z-40') : 'z-10'} h-full flex flex-col px-2 sm:px-4 pt-1.5 sm:pt-2 animate-scene-in`}>
         <header className="relative z-30 shrink-0 mb-1.5 sm:mb-2">
           <div className="relative overflow-hidden rounded-lg sm:rounded-xl border border-[#FFD700]/20 shadow-[0_4px_24px_rgba(0,0,0,0.5)]">
             <img src="/images/topbar-bg.webp" alt="" className="absolute inset-0 w-full h-full object-cover" />
@@ -258,6 +259,7 @@ export default function GamePage({ params }: Props) {
               onAction={handleAction}
               onNextRound={handleNextRound}
               onLeave={handleLeave}
+              onRaiseOpen={closeChat}
             />
           </div>
 
