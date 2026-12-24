@@ -59,6 +59,8 @@ The system is a single custom server that fuses Next.js and Socket.io on one por
                                         └──────────┘
 ```
 
+**Interactive map.** [poker.sanskarshukla.com/architecture](https://poker.sanskarshukla.com/architecture) shows the whole system on one whiteboard and plays six stories through it, step by step.
+
 **Game engine as pure functions.** Deck, betting rounds, side pots, phase transitions, and showdown evaluation are all pure TypeScript — every action takes a state and returns a new state, nothing mutates. Showdown ranks the best 5-card hand from all 21 combinations of 7 cards, with full tie-break and split-pot handling. Pure functions made the hardest poker logic (multi-way all-in side pots) testable in isolation.
 
 **Two-tier state.** Live games run from an in-memory map for synchronous, zero-latency reads during betting, while Redis mirrors every change for persistence — games survive server restarts and the process can be replaced mid-hand. If Redis is ever unreachable, the layer degrades gracefully to memory-only instead of taking the table down.
@@ -84,6 +86,8 @@ The system is a single custom server that fuses Next.js and Socket.io on one por
 **Tests.** `bun run check` runs everything: type check, lint, unit tests and the end-to-end suite. The engine is compared, hand by hand, with a second implementation written only for the tests. The end-to-end suite starts the real server against a mock LLM, a fake database and Redis (or a built-in stand-in), so it needs no keys and no setup. `bun run e2e list` shows the scenarios, `bun run e2e nop` runs three of them, and `E2E_SOAK=500 bun run e2e:soak` plays random games with disconnects, leaves and illegal actions.
 
 **Monitoring.** Errors from the server and the browser go to Sentry when `NEXT_PUBLIC_SENTRY_DSN` is set. Reports carry the error and stack only: no cards, keys, emails, cookies or request bodies. A Sentry uptime monitor checks the live site from outside every minute. `OWNER_EMAIL` gets a mail when someone new joins and when they sit down for their first game.
+
+**Releases.** A push to `main` runs the tests, builds the image in GitHub Actions, stores it in GHCR and calls `scripts/deploy.sh` on the server over a key that can run nothing else. The script swaps the app container only, waits until it answers, and goes back to the previous image if it does not. `Caddyfile` and the other services in `docker-compose.yml` are never touched by a release: change those on the server by hand.
 
 **Deployment.** Multi-stage Docker build (deps → build → slim non-root runner) behind Caddy with automatic TLS, orchestrated by Docker Compose with health-checked service dependencies. Database migrations apply automatically at boot. The whole platform runs on a single VPS.
 

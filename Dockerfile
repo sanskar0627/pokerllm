@@ -49,4 +49,4 @@ CMD ["sh", "-c", "\
     if [ -z \"$(printenv $v)\" ]; then echo \"❌ MISSING ENV VAR: $v — set it in .env (compose) or your host's variables\"; MISSING=1; fi; \
   done; \
   if [ \"$MISSING\" = \"1\" ]; then echo '🛑 Aborting: fix missing env vars above.'; exit 1; fi && \
-  bunx prisma migrate deploy && bun server.ts"]
+  bunx prisma migrate deploy && exec bun server.ts"]

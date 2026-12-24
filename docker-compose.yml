@@ -4,7 +4,9 @@ services:
       context: .
       args:
         NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+    image: ${APP_IMAGE:-pokerllm-app}
     container_name: pokerllm-app
+    stop_grace_period: 30s
     restart: unless-stopped
     env_file: .env
     environment:
