@@ -491,100 +491,30 @@ input[type='number'] {
 }
 
 
-.thought-felt {
-  background: #0a4328;
-  border: 1px solid transparent;
-  border-image: url('/images/raise-input-bg.webp') 118 81 / 39px 27px / 31px 19px round;
-}
-.thought-title, .thought-street { font-variant-ligatures: none; }
-.thought-street { background: #0a4328; }
-.thought-room { container: thought-room / size; }
-.thought-stage {
-  position: sticky;
-  bottom: 0;
-  height: clamp(168px, 21dvh, 200px);
-  background: #0a4328;
-}
-.thought-jump { bottom: calc(clamp(168px, 21dvh, 200px) + 6px); }
-@container thought-room (max-height: 300px) {
-  .thought-stage { position: static; height: max(130px, calc(100cqh - 26px)); }
-  .thought-jump { bottom: 6px; }
-}
-@media (max-width: 1023px) and (max-height: 960px) {
-  .thought-title, .thought-next { display: none; }
-}
+.thought-strip { background: rgba(0, 0, 0, 0.68); }
 .thought-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #C08A3E transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
 }
-.thought-scroll-ink { scrollbar-color: #8a7a5c transparent; }
-.thought-room > .thought-scroll:focus-visible { outline: none; }
-.thought-room:has(> .thought-scroll:focus-visible)::after {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  z-index: 30;
-  border: 2px solid #FFD700;
-  pointer-events: none;
-}
-.thought-scroll-ink:focus-visible, .thought-jump:focus-visible {
+.thought-scroll:focus-visible, .thought-jump:focus-visible {
   outline: 2px solid #FFD700;
   outline-offset: -2px;
 }
-.thought-scroll-ink:focus-visible { outline-color: #1a0a2e; }
-.thought-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  border-radius: 50%;
-  color: #160a28;
-  background:
-    radial-gradient(circle, var(--chip) 0 57%, transparent 58%),
-    repeating-conic-gradient(from -15deg, #FFF8E1 0 30deg, var(--chip) 30deg 60deg);
-  box-shadow: 0 0 0 2px #160a28;
-}
-.thought-card {
-  color: #1c1022;
-  background: #F5F1D0;
-  box-shadow: 0 -3px #120a1c, 0 3px #120a1c, -3px 0 #120a1c, 3px 0 #120a1c;
-  animation: thought-turn 0.22s ease-out;
-}
-.thought-empty { border: 2px dashed #6f8f55; }
-.thought-stamp {
-  flex: none;
-  padding: 4px 5px 3px;
-  border: 2px solid #f87171;
-  border-radius: 4px;
-  background: #28060e;
-  color: #fecaca;
-  font-family: var(--font-press-start), 'Press Start 2P', monospace;
-  font-size: 8px;
-  line-height: 1;
-  rotate: -4deg;
-}
-.thought-stamp-big {
-  padding: 6px 7px 5px;
-  font-size: 10px;
-  rotate: -6deg;
-}
 .thought-word { animation: thought-ink 0.01s both; }
-.thought-peek { animation: thought-peek 1.8s ease-in-out infinite; transform-origin: 0 100%; }
-.thought-jump {
-  color: #1c1022;
-  background: #FFD700;
-  border: 2px solid #120a1c;
-  border-radius: 4px;
-}
-@keyframes thought-turn {
-  from { transform: scaleX(0.04); }
-  to   { transform: scaleX(1); }
+.thought-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 4px;
+  vertical-align: -0.14em;
+  background: currentColor;
+  animation: thought-caret 1.2s step-end infinite;
 }
 @keyframes thought-ink {
   from { opacity: 0; }
   to   { opacity: 1; }
 }
-@keyframes thought-peek {
-  0%, 55%, 100% { transform: rotate(0deg); }
-  75%           { transform: rotate(-11deg); }
+@keyframes thought-caret {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0; }
 }

@@ -1,17 +1,23 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AIThinkingEntry, AIModel } from '@/types/poker'
 import { aiColor } from '@/lib/aiMeta'
-import { ModelLogo } from '@/components/lobby/ModelLogo'
 
 const STREETS = ['preflop', 'flop', 'turn', 'river']
 const STREET_NAME: Record<string, string> = { preflop: 'Preflop', flop: 'Flop', turn: 'Turn', river: 'River' }
-const STREET_PLACE: Record<string, string> = { preflop: 'before the flop', flop: 'on the flop', turn: 'on the turn', river: 'on the river' }
 
-interface Street {
-  phase:   string
-  entries: AIThinkingEntry[]
+const MOVE_COLOR: Record<string, string> = {
+  fold:  'text-red-300',
+  call:  'text-[#00FFFF]',
+  raise: 'text-[#FFD700]',
+  check: 'text-white',
+}
+
+interface Line {
+  entry:   AIThinkingEntry
+  newHand: boolean
+  street:  string | null
 }
 
 function startsNewHand(hand: AIThinkingEntry[], next: AIThinkingEntry): boolean {
@@ -23,61 +29,44 @@ function startsNewHand(hand: AIThinkingEntry[], next: AIThinkingEntry): boolean 
     && hand.some(e => e.phase === next.phase && e.action === 'raise' && e.amount >= next.amount)
 }
 
-function groupByHand(entries: AIThinkingEntry[]): Street[][] {
-  const hands: AIThinkingEntry[][] = []
-  for (const entry of entries) {
-    const hand = hands.at(-1)
-    if (!hand || startsNewHand(hand, entry)) hands.push([entry])
-    else hand.push(entry)
-  }
-  return hands.map(hand => {
-    const streets: Street[] = []
-    for (const entry of hand) {
-      const street = streets.at(-1)
-      if (street?.phase === entry.phase) street.entries.push(entry)
-      else streets.push({ phase: entry.phase, entries: [entry] })
-    }
-    return streets
+function toScript(entries: AIThinkingEntry[]): Line[] {
+  let hand: AIThinkingEntry[] = []
+  return entries.map(entry => {
+    const newHand = startsNewHand(hand, entry)
+    const changed = newHand || hand.at(-1)?.phase !== entry.phase
+    hand = newHand ? [entry] : [...hand, entry]
+    return { entry, newHand, street: changed ? STREET_NAME[entry.phase] ?? null : null }
   })
 }
 
-function handLabel(back: number): string {
-  if (back === 0) return 'Latest hand'
-  return back === 1 ? '1 hand earlier' : `${back} hands earlier`
+function moveText(entry: AIThinkingEntry): string {
+  if (entry.action === 'fold') return 'Folds.'
+  if (entry.action === 'call') return 'Calls.'
+  if (entry.action === 'raise') return `Raises to ${entry.amount.toLocaleString()}.`
+  return 'Checks.'
 }
 
-function ModelChip({ model, className }: { model: AIModel; className: string }) {
-  return (
-    <span aria-hidden className={`thought-chip ${className}`} style={{ '--chip': aiColor(model) } as CSSProperties}>
-      <ModelLogo id={model} className="w-[56%] h-[56%]" />
-    </span>
-  )
+function closed(text: string): string {
+  const trimmed = text.trim()
+  return !trimmed || /[.!?…]["'”’)]*$/.test(trimmed) ? trimmed : `${trimmed}.`
 }
 
-function Move({ entry, big }: { entry: AIThinkingEntry; big?: boolean }) {
-  if (entry.action === 'fold') {
-    return <span className={`thought-stamp ${big ? 'thought-stamp-big' : ''}`}>FOLDED</span>
-  }
-  if (entry.action === 'raise') {
-    return (
-      <span className={`inline-flex items-center gap-1 whitespace-nowrap font-semibold ${big ? 'text-[15px]' : 'text-[13.5px]'}`}>
-        Raised to
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/images/coin.png" alt="" className={big ? 'w-[18px] h-[18px]' : 'w-[14px] h-[14px]'} />
-        <span className="font-bold tabular-nums">{entry.amount.toLocaleString()}</span>
-      </span>
-    )
-  }
-  const label = entry.action === 'call' ? 'Called' : 'Checked'
-  return <span className={`font-semibold ${big ? 'text-[15px]' : 'text-[13.5px]'}`}>{label}</span>
-}
-
-function WrittenIn({ text }: { text: string }) {
-  const words = text.split(/\s+/).filter(Boolean)
+function WrittenIn({ words }: { words: string[] }) {
   const step = Math.min(45, 1800 / Math.max(1, words.length))
   return words.map((word, i) => (
-    <span key={i} className="thought-word" style={{ animationDelay: `${Math.round(180 + i * step)}ms` }}>{word} </span>
+    <span key={i} className="thought-word" style={{ animationDelay: `${Math.round(i * step)}ms` }}>{word} </span>
   ))
+}
+
+function Divider({ line }: { line: Line }) {
+  if (!line.street) return null
+  const label = !line.newHand ? line.street : line.entry.phase === 'preflop' ? 'New hand' : `New hand, ${line.street.toLowerCase()}`
+  return (
+    <h3 className={`flex items-center gap-2.5 text-[13px] leading-5 ${line.newHand ? 'pt-3 pb-1 font-bold text-white' : 'pt-1.5 pb-1 text-white/80'}`}>
+      {label}
+      <span aria-hidden className={`flex-1 h-px ${line.newHand ? 'bg-[#FFD700]/70' : 'bg-white/20'}`} />
+    </h3>
+  )
 }
 
 interface Props {
@@ -111,96 +100,56 @@ export function ThinkingPanel({ entries, thinkingId, players }: Props) {
     return () => observer.disconnect()
   }, [newest, userScrolled])
 
-  const visible = entries.slice(-30)
-  const latest = visible.at(-1)
-  const hands = groupByHand(visible)
-    .map((streets, i, all) => ({
-      back: all.length - 1 - i,
-      streets: streets
-        .map(s => ({ ...s, entries: s.entries.filter(e => e !== latest) }))
-        .filter(s => s.entries.length > 0),
-    }))
+  const lines = toScript(entries.slice(-30))
   const thinker = thinkingId ? players.find(p => p.id === thinkingId) : undefined
 
   return (
-    <section aria-label="What the AIs are thinking" className="thought-felt h-full min-h-0 flex flex-col px-[13px] py-3 font-game text-[#EAF3E6]">
-      <h2 className="thought-title shrink-0 px-1 pt-0.5 pb-1.5 font-pixel text-[10px] text-[#FFD700]">AI thoughts</h2>
-
-      <div className="thought-room relative flex-1 min-h-0">
-        <div
-          ref={scrollRef}
-          onScroll={handleScroll}
-          tabIndex={0}
-          role="group"
-          aria-label="Thoughts, oldest first"
-          className="thought-scroll h-full overflow-y-auto overscroll-contain flex flex-col"
-        >
-          <div className="mt-auto">
-            {hands.map(hand => hand.streets.map(street => (
-              <div key={`${street.entries[0].ts}-${street.phase}`}>
-                <h3 className="thought-street sticky top-0 z-10 flex items-baseline justify-between px-1 pt-1.5 pb-1.5">
-                  <span className="font-pixel text-[10px] text-white">{STREET_NAME[street.phase] ?? street.phase}</span>
-                  <span className="text-[13.5px] text-[#B9D2BE]">{handLabel(hand.back)}</span>
-                </h3>
-                <ol className="pb-2">
-                  {street.entries.map(entry => (
-                    <li key={`${entry.playerId}-${entry.ts}`} className="flex gap-2.5 px-1 py-1.5">
-                      <ModelChip model={entry.model} className="w-[30px] h-[30px] mt-0.5" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2 mb-1 leading-5">
-                          <span className="min-w-0 truncate font-bold text-[14px] text-white">{entry.playerName}</span>
-                          <Move entry={entry} />
-                        </div>
-                        <p className="text-[13.5px] leading-[1.4] text-[#C9DDCB] break-words">{entry.thinking}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            )))}
-          </div>
-
-          <div className="thought-stage shrink-0 z-10 px-[3px] pt-2 pb-[3px]">
-            {latest ? (
-              <article key={`${latest.playerId}-${latest.ts}`} className="thought-card h-full flex flex-col px-2.5 pt-2 pb-1.5">
-                <header className="shrink-0 flex items-center gap-2.5">
-                  <ModelChip model={latest.model} className="w-[42px] h-[42px]" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-bold text-[17px] leading-5">{latest.playerName}</p>
-                    <p className="text-[13.5px] leading-[18px] text-[#55473A]">{STREET_PLACE[latest.phase] ?? ''}</p>
-                  </div>
-                  <Move entry={latest} big />
-                </header>
-                <p tabIndex={0} className="thought-scroll thought-scroll-ink flex-1 min-h-0 mt-2 overflow-y-auto text-[15px] leading-[1.42] font-medium break-words">
-                  <WrittenIn text={latest.thinking} />
-                </p>
-              </article>
-            ) : (
-              <div className="thought-empty h-full flex items-center justify-center px-6 text-center text-[14px] leading-snug text-[#C9DDCB]">
-                When an AI makes a move, its private reason is turned over here.
-              </div>
-            )}
-          </div>
-        </div>
-
-        {userScrolled && (
-          <button
-            type="button"
-            onClick={() => setUserScrolled(false)}
-            className="thought-jump absolute z-20 left-1/2 -translate-x-1/2 px-3 h-9 whitespace-nowrap font-bold text-[13.5px] cursor-pointer"
-          >
-            Back to newest
-          </button>
-        )}
-      </div>
-
-      <div className="thought-next shrink-0 h-[38px] mt-2 -mb-1 flex items-center gap-2.5 px-1 text-[14px]">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/images/card-back.webp" alt="" className={`h-[34px] w-auto ${thinker ? 'thought-peek' : ''}`} />
-        <p className="min-w-0 truncate text-[#C9DDCB]">
-          {thinker ? <><span className="font-bold text-white">{thinker.name}</span> is thinking</> : 'Waiting for the next move'}
+    <section
+      aria-label="What the AIs are thinking"
+      className="thought-strip relative h-full min-h-0 flex flex-col border-t lg:border-t-0 lg:border-l border-[#FFD700]/50 font-game text-[14.5px] leading-[1.5]"
+    >
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        tabIndex={0}
+        role="group"
+        aria-label="Thoughts, oldest first"
+        className="thought-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-2"
+      >
+        {lines.map((line, i) => {
+          const { entry } = line
+          const isNewest = i === lines.length - 1
+          const text = closed(entry.thinking)
+          return (
+            <div key={`${entry.playerId}-${entry.ts}`}>
+              <Divider line={line} />
+              <p className={`pb-2.5 break-words ${isNewest ? 'text-white' : 'text-white/80'}`}>
+                <span className="font-bold" style={{ color: aiColor(entry.model) }}>{entry.playerName}:</span>{' '}
+                {isNewest ? <WrittenIn words={text.split(/\s+/).filter(Boolean)} /> : `${text} `}
+                <span className={`font-semibold whitespace-nowrap ${MOVE_COLOR[entry.action] ?? 'text-white'}`}>{moveText(entry)}</span>
+              </p>
+            </div>
+          )
+        })}
+        <p className="h-[22px] truncate text-white/80">
+          {thinker && (
+            <>
+              <span className="font-bold" style={{ color: aiColor(thinker.model) }}>{thinker.name}</span> is thinking
+              <span aria-hidden className="thought-caret" />
+            </>
+          )}
         </p>
       </div>
+
+      {userScrolled && (
+        <button
+          type="button"
+          onClick={() => setUserScrolled(false)}
+          className="thought-jump shrink-0 h-9 border-t border-white/20 text-[13.5px] text-white/85 hover:text-white cursor-pointer"
+        >
+          Back to newest
+        </button>
+      )}
     </section>
   )
 }
