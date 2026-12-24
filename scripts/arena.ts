@@ -5,6 +5,7 @@ import { createDeck, createGame, dealHoleCards, getLegalActions, playAction, rot
 import { determineWinners } from '@/lib/handEvaluator'
 import { classifyMade, encodeCard, equity, preflopPercentile, scoreCards } from '@/lib/pokerMath'
 import { advise, type Advice } from '@/lib/strategy'
+import { instinct, PLAY_STYLES, styleOf } from '@/lib/playStyles'
 import { PARAMS, type StrategyParams } from '@/lib/strategyParams'
 import type { AIModel, GameState, PlayerAction } from '@/types/poker'
 
@@ -173,10 +174,12 @@ export const watch: { move?: (s: GameState, a: Advice) => void; hand?: (s: GameS
 
 const MIX = ['tag', 'station', 'maniac', 'nit', 'bully']
 
-const hero = (params: StrategyParams, samples: number): Bot => (s, id) => {
+const hero = (params: StrategyParams, samples: number, model?: string): Bot => (s, id) => {
   const a = advise(s, id, { params, samples })
   if (id === 'claude') watch.move?.(s, a)
-  return a.pickOne
+  if (!model) return a.pickOne
+  const me = s.players.find(p => p.id === id)!, made = s.communityCards.length ? classifyMade(me.cards, s.communityCards) : null
+  return instinct(s, me, getLegalActions(s, id), a, made ? { rank: 1 - made.beats, outs: made.outs } : { rank: preflopPercentile(me.cards), outs: 0 }, styleOf(model), R)
 }
 
 function fairShare(s: GameState, r: () => number): Record<string, number> {
@@ -215,14 +218,14 @@ function takeNotes(s: GameState, m: Move) {
   count(`${s.phase} ${size}${back ? ' back' : ''}`, m.action === 'fold')
 }
 
-export function play(bot: string, seats: number, hands: number, depth: number, params: StrategyParams, samples = 300, seed = Math.floor(Math.random() * 1e9), train = 0): Result {
+export function play(bot: string, seats: number, hands: number, depth: number, params: StrategyParams, samples = 300, seed = Math.floor(Math.random() * 1e9), train = 0, model?: string): Result {
   if (train) {
     lessons.clear()
-    for (const e of [0.5, 0.25, 0.12]) { explore = e; play(bot, seats, train / 3, depth, params, Math.min(samples, 120), seed + 5e7 * e) }
+    for (const e of [0.5, 0.25, 0.12]) { explore = e; play(bot, seats, train / 3, depth, params, Math.min(samples, 120), seed + 5e7 * e, 0, model) }
     explore = 0
   }
   const models = (['claude', 'chatgpt', 'gemini', 'grok', 'deepseek', 'groq'] as AIModel[]).slice(0, seats)
-  const me = hero(params, samples), mirror = hero(PARAMS, 200)
+  const me = hero(params, samples, model), mirror = hero(PARAMS, 200)
   let n = 0, total = 0, sq = 0, lap = 0
   notes = {}
   const random = Math.random
@@ -267,7 +270,7 @@ export function play(bot: string, seats: number, hands: number, depth: number, p
   return { bot, seats, depth, hands: n, per100: mean / seats * 100, error: 196 * Math.sqrt((sq / deals - mean * mean) / deals) / seats }
 }
 
-type Job = { bot: string; seats: number; hands: number; depth: number; params: StrategyParams; samples?: number; seed?: number; train?: number }
+type Job = { bot: string; seats: number; hands: number; depth: number; params: StrategyParams; samples?: number; seed?: number; train?: number; model?: string }
 type Result = { bot: string; seats: number; depth: number; hands: number; per100: number; error: number }
 
 async function run(jobs: Job[]): Promise<Result[]> {
@@ -299,18 +302,27 @@ if (process.argv[1] === SELF) {
   const job = process.argv.indexOf('--job')
   if (job > 0) {
     const j = JSON.parse(process.argv[job + 1]) as Job
-    console.log(JSON.stringify(play(j.bot, j.seats, j.hands, j.depth, j.params, j.samples, j.seed, j.train)))
+    console.log(JSON.stringify(play(j.bot, j.seats, j.hands, j.depth, j.params, j.samples, j.seed, j.train, j.model)))
     process.exit(0)
   }
   const hands = arg('hands', 1500), depth = arg('depth', 50), rounds = arg('tune', 0)
   const list = (name: string, d: string[]) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? d : process.argv[i + 1].split(',') }
   const names = list('bots', [...Object.keys(BOTS), 'mix', 'mirror'])
+  const models = list('styles', [''])
   const jobsFor = (params: StrategyParams, h: number, seed?: number): Job[] =>
     list('seats', ['2', '4']).map(Number).flatMap(seats => names.filter(b => seats > 2 || b !== 'mix')
       .map(bot => ({ bot, seats, hands: h, depth, params, seed, train: bot === 'learner' ? arg('train', 30_000) : 0 })))
 
   if (rounds === 0) {
     const seed = process.argv.includes('--seed') ? arg('seed', 0) : undefined
+    if (models[0]) {
+      for (const model of models[0] === 'all' ? Object.keys(PLAY_STYLES) : models) {
+        const rs = await measure(jobsFor(PARAMS, hands, seed).map(j => ({ ...j, model: model === 'none' ? undefined : model })), 1)
+        const mean = rs.reduce((n, r) => n + r.per100, 0) / rs.length, error = Math.sqrt(rs.reduce((n, r) => n + r.error ** 2, 0)) / rs.length
+        console.log(`${model.padEnd(9)} ${mean.toFixed(0).padStart(4)} bb/100 (±${error.toFixed(0)}, ${rs.reduce((n, r) => n + r.hands, 0)} hands) beats ${rs.filter(r => r.per100 > 0).length} of ${rs.length} | worst ${rs.reduce((a, b) => (a.per100 < b.per100 ? a : b)).bot}`)
+      }
+      process.exit(0)
+    }
     const res = await measure(jobsFor(PARAMS, hands, seed), 2)
     for (const r of res) console.log(`${String(r.seats)}-handed ${String(r.depth)}BB vs ${r.bot.padEnd(10)} ${r.per100 >= 0 ? '+' : ''}${r.per100.toFixed(0).padStart(4)} bb/100  (±${r.error.toFixed(0)}, ${r.hands} hands)`)
     process.exit(0)
