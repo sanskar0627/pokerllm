@@ -64,8 +64,10 @@ export default function SignupPage() {
   return (
     <AuthShell
       art="signup"
+      crest
+      tall
       title="Create your account"
-      subtitle="Free to play. You bring your own AI keys."
+      subtitle="Free to play. Bring your own AI keys."
       footer={<>Already have an account? <AuthLink href="/login">Log in</AuthLink></>}
     >
       <GoogleButton busy={googleLoading} onClick={handleGoogleSignup} />
@@ -84,9 +86,9 @@ export default function SignupPage() {
         <AuthField
           label="Password" type="password" value={password} onChange={e => setPassword(e.target.value)}
           minLength={8} autoComplete="new-password" placeholder="At least 8 characters"
-          hint={password && (longEnough
+          aside={password && (longEnough
             ? <span className="text-emerald-300">Long enough</span>
-            : `${8 - password.length} more ${password.length === 7 ? 'character' : 'characters'}`)}
+            : <span className="text-white/80">{8 - password.length} more {password.length === 7 ? 'character' : 'characters'}</span>)}
         />
         <AuthError>{error}</AuthError>
         <AuthButton busy={loading}>{loading ? 'Creating account…' : 'Create account'}</AuthButton>

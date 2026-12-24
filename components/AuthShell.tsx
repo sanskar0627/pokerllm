@@ -3,11 +3,6 @@
 import { useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import Link from 'next/link'
 
-const ART = {
-  login:  '/images/loginpageview.webp',
-  signup: '/images/signuppage.webp',
-}
-
 const CSS = `
 .auth {
   --min: 690px;
@@ -34,8 +29,7 @@ const CSS = `
   width: calc(var(--u) * 1920);
   height: calc(var(--u) * 1072);
 }
-.auth-art > img { display: block; width: 100%; height: 100%; }
-.auth-form { position: relative; animation: auth-settle 420ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.auth-art > img:first-child { display: block; width: 100%; height: 100%; }
 .auth-title { font-size: clamp(26px, calc(var(--u) * 33), 42px); }
 
 .auth-niche {
@@ -48,7 +42,9 @@ const CSS = `
   -webkit-mask: url(/images/auth-niche.webp) 0 0 / 100% 100% no-repeat;
   mask: url(/images/auth-niche.webp) 0 0 / 100% 100% no-repeat;
 }
-.auth[data-art='login'] .auth-form {
+.auth-form {
+  position: relative;
+  animation: auth-settle 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --w: min(calc(var(--u) * 384), 500px, calc(100vw - 32px));
   display: flex;
   flex-direction: column;
@@ -62,85 +58,38 @@ const CSS = `
 .auth-crest .auth-head { min-height: calc(var(--u) * 166); justify-content: space-between; padding-bottom: calc(var(--u) * 14); }
 .auth-crest .auth-title { font-size: clamp(24px, calc(var(--u) * 33), 42px); }
 .auth-mid { margin-block: auto; }
-.auth[data-art='login']:has([role='alert']) { --min: 716px; }
+.auth:has([role='alert']) { --min: 716px; }
 .auth-crest .auth-mid { flex: 1; display: flex; flex-direction: column; }
 .auth-crest .auth-mid::before { content: ''; flex: 0 1 min(calc(var(--u) * 38), 48px); }
+.auth-drips {
+  position: absolute;
+  left: calc(var(--u) * 1186);
+  top: calc(var(--u) * 160);
+  width: calc(var(--u) * 356);
+  height: calc(var(--u) * 190);
+  max-width: none;
+}
+.auth-tall {
+  --gap: clamp(10px, calc(var(--u) * 42 - 20px), 24px);
+  --ctl: clamp(44px, calc(var(--u) * 42), 56px);
+}
+.auth-tall:has([role='alert']) { --gap: clamp(8px, calc(var(--u) * 42 - 20px), 24px); }
+.auth-tall.auth-crest .auth-head { min-height: calc(var(--u) * 142); padding-bottom: 0; }
+.auth-tall:has([role='alert']) .auth-mid::before { flex-basis: 8px; }
 .auth-foot {
   align-self: center;
   margin-top: var(--gap);
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100% + 32px);
+  text-wrap: balance;
   border: 12px solid transparent;
   border-image: url(/images/auth-plate.svg) 48 fill / 16px stretch;
   padding: 0 10px;
   filter: drop-shadow(0 4px 6px rgba(10, 4, 20, 0.55));
 }
 
-.auth[data-art='signup'] { --min: 640px; --gap: clamp(14px, calc(var(--u) * 26 - 3px), 28px); align-items: center; }
-.auth[data-art='signup'] .auth-form {
-  --w: clamp(396px, calc(var(--u) * 490), 590px);
-  width: var(--w);
-  margin-block: 24px;
-  margin-left: calc(var(--u) * 1312 - var(--ox) - var(--w) / 2);
-  padding: clamp(32px, calc(var(--u) * 44), 60px) clamp(34px, calc(var(--u) * 52), 68px);
-  filter: drop-shadow(0 22px 26px rgba(8, 26, 40, 0.5));
-}
-.auth-plate {
-  position: absolute;
-  inset: 0;
-  border: 48px solid transparent;
-  border-image: url(/images/auth-plate.svg) 48 fill / 48px stretch;
-}
-.auth-chain {
-  position: absolute;
-  bottom: calc(100% - 9px);
-  width: 14px;
-  height: 100vh;
-  background: url(/images/auth-chain.svg) bottom center / 14px 44px repeat-y;
-}
-.auth-gem { position: absolute; left: 50%; top: -11px; transform: translateX(-50%); }
-.auth-rail {
-  position: absolute;
-  inset: 0 0 auto;
-  height: calc(var(--u) * 25 - var(--oy));
-  overflow: hidden;
-  pointer-events: none;
-}
-.auth-nameplate {
-  position: absolute;
-  left: calc(var(--u) * 431);
-  top: calc(var(--u) * 187);
-  transform: translate(-50%, -50%) skewY(8.6deg);
-  padding: calc(var(--u) * 24) calc(var(--u) * 14);
-  font-size: calc(var(--u) * 21);
-  white-space: nowrap;
-  color: #3a2106;
-  text-shadow: 0 1px 0 rgba(255, 242, 190, 0.7);
-}
-
-.auth[data-art='signup']:has([role='alert']) { --min: 716px; }
-
 @media (max-aspect-ratio: 5/4) {
-  .auth[data-art='login'] { --min: 815px; --ox: calc(var(--u) * 1371 - 50vw); }
-  .auth[data-art='signup'] { --min: 820px; --ox: calc(var(--u) * 435 - 23vw); }
-  .auth[data-art='login']:has([role='alert']) { --min: 815px; }
-  .auth[data-art='signup']:has([role='alert']) { --min: 820px; }
-  .auth[data-art='signup'] .auth-form { width: 424px; margin-left: auto; margin-right: 4vw; }
-}
-@media (max-aspect-ratio: 5/4) and (max-width: 699px) {
-  .auth[data-art='signup'] { --ox: calc(var(--u) * 435 - 50vw); align-items: flex-start; }
-  .auth[data-art='signup'] .auth-form {
-    width: min(calc(100vw - 24px), 420px);
-    margin: calc(var(--u) * 250) auto 20px;
-    padding: 32px 28px;
-  }
-  .auth[data-art='signup']:has(form [role='alert']):has([type='email']) { --min: 965px; }
-  .auth-chain { display: none; }
-  .auth[data-art='signup'] .auth-title { font-size: 25px; }
-}
-
-@media (max-width: 340px) {
-  .auth[data-art='signup']:has([type='email']) { --min: 890px; }
-  .auth[data-art='signup']:has(form [role='alert']):has([type='email']) { --min: 1095px; }
+  .auth, .auth:has([role='alert']) { --min: 815px; --ox: calc(var(--u) * 1371 - 50vw); }
 }
 
 .auth-input {
@@ -174,28 +123,15 @@ const CSS = `
 @keyframes auth-settle { from { transform: translateY(10px); } to { transform: none; } }
 `
 
-function Gem() {
-  return (
-    <svg aria-hidden className="auth-gem" width="30" height="34" viewBox="0 0 30 34">
-      <path d="M15 0 30 17 15 34 0 17Z" fill="#2c1808" />
-      <path d="M15 2 28 17 15 32 2 17Z" fill="#e6b858" />
-      <path d="M15 6.5 24 17 15 27.5 6 17Z" fill="#0f6f73" />
-      <path d="M15 6.5 24 17H15Z" fill="#3fc4bd" />
-      <path d="M15 6.5 6 17h9Z" fill="#8be8dc" />
-      <path d="M15 27.5 6 17h9Z" fill="#1d9793" />
-    </svg>
-  )
-}
-
-export function AuthShell({ art = 'login', crest = false, title, subtitle, footer, children }: {
-  art?:      keyof typeof ART
+export function AuthShell({ art = 'login', crest = false, tall = false, title, subtitle, footer, children }: {
+  art?:      'login' | 'signup'
   crest?:    boolean
+  tall?:     boolean
   title:     string
   subtitle?: ReactNode
   footer?:   ReactNode
   children?: ReactNode
 }) {
-  const arch = art === 'login'
   const heading = (
     <>
       <h1 className="auth-title text-center font-bold leading-[1.15] tracking-[-0.01em] text-balance">{title}</h1>
@@ -203,43 +139,27 @@ export function AuthShell({ art = 'login', crest = false, title, subtitle, foote
     </>
   )
   return (
-    <main className="auth font-game text-white" data-art={art}>
+    <main className="auth font-game text-white">
       <style href="auth-shell" precedence="default">{CSS}</style>
       <div className="auth-scene">
         <div className="auth-art">
-          <img src={ART[art]} alt="" width={1920} height={1072} fetchPriority="high" />
-          {arch
-            ? <div className="auth-niche" />
-            : <Link href="/" className="auth-nameplate font-pixel leading-none">POKER LLM</Link>}
+          <img src="/images/loginpageview.webp" alt="" width={1920} height={1072} fetchPriority="high" />
+          <div className="auth-niche" />
+          {art === 'signup' && <img src="/images/auth-drips.webp" alt="" width={356} height={190} className="auth-drips" />}
         </div>
       </div>
 
-      {arch ? (
-        <div className={`auth-form ${crest ? 'auth-crest' : ''}`}>
-          <div className="auth-head">
-            <Link href="/" className="py-1 font-pixel text-[length:clamp(11px,calc(var(--u)*13),17px)] leading-none tracking-[1px] text-[#f5cf6b]">POKER LLM</Link>
-            {crest && <div>{heading}</div>}
-          </div>
-          <div className="auth-mid">
-            {!crest && heading}
-            {children && <div className={crest ? '' : 'mt-[calc(var(--gap)*1.4)]'}>{children}</div>}
-          </div>
-          {footer && <p className="auth-foot text-center text-[length:calc(var(--fs-s)+1px)] leading-[1.5] text-white/85">{footer}</p>}
+      <div className={`auth-form ${crest ? 'auth-crest' : ''} ${tall ? 'auth-tall' : ''}`}>
+        <div className="auth-head">
+          <Link href="/" className="py-1 font-pixel text-[length:clamp(11px,calc(var(--u)*13),17px)] leading-none tracking-[1px] text-[#f5cf6b]">POKER LLM</Link>
+          {crest && <div>{heading}</div>}
         </div>
-      ) : (
-        <div className="auth-form">
-          <div className="auth-chain left-[15%]" />
-          <div className="auth-chain right-[15%]" />
-          <div className="auth-plate" />
-          <Gem />
-          <div className="relative">
-            {heading}
-            {children && <div className="mt-[var(--gap)]">{children}</div>}
-            {footer && <p className="mt-[var(--gap)] text-balance text-center text-[length:calc(var(--fs-s)+1px)] text-white/85">{footer}</p>}
-          </div>
+        <div className="auth-mid">
+          {!crest && heading}
+          {children && <div className={crest ? '' : 'mt-[calc(var(--gap)*1.4)]'}>{children}</div>}
         </div>
-      )}
-      {!arch && <div className="auth-rail"><div className="auth-art"><img src={ART.signup} alt="" width={1920} height={1072} /></div></div>}
+        {footer && <p className="auth-foot text-center text-[length:calc(var(--fs-s)+1px)] leading-[1.5] text-white/85">{footer}</p>}
+      </div>
     </main>
   )
 }
@@ -248,9 +168,9 @@ export function AuthLink({ href, children }: { href: string; children: ReactNode
   return <a href={href} className="whitespace-nowrap font-semibold text-[#ffd95a] underline-offset-4 hover:underline">{children}</a>
 }
 
-type FieldProps = { label: string; aside?: ReactNode; hint?: ReactNode } & InputHTMLAttributes<HTMLInputElement>
+type FieldProps = { label: string; aside?: ReactNode } & InputHTMLAttributes<HTMLInputElement>
 
-export function AuthField({ label, aside, hint, type, ...input }: FieldProps) {
+export function AuthField({ label, aside, type, ...input }: FieldProps) {
   const [shown, setShown] = useState(false)
   const secret = type === 'password'
   const id = `auth-${label.toLowerCase().replace(/\W+/g, '-')}`
@@ -279,7 +199,6 @@ export function AuthField({ label, aside, hint, type, ...input }: FieldProps) {
           </button>
         )}
       </div>
-      {hint && <div className="mt-1.5 text-[length:var(--fs-s)] leading-[1.3] text-white/80">{hint}</div>}
     </div>
   )
 }
