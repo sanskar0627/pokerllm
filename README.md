@@ -83,7 +83,7 @@ The system is a single custom server that fuses Next.js and Socket.io on one por
 
 **Security posture.** Session-gated APIs with CSRF origin checks, SSRF-guarded user-supplied endpoints, strict input whitelisting, hole cards masked server-side so a client can never see another player's hand, and email verification via transactional HTTPS API.
 
-**Practice mode.** `bun run play` starts the real app on localhost with stand-in AIs. It needs no keys, no database and costs nothing.
+**Practice mode.** `bun run play` starts the real app on localhost with stand-in AIs. It needs no keys, no database and costs nothing. Emails are not sent: the terminal prints the address of a small test mailbox where reset and verification links show up.
 
 **Tests.** `bun run check` runs everything: type check, lint, unit tests and the end-to-end suite. The engine is compared, hand by hand, with a second implementation written only for the tests. The end-to-end suite starts the real server against a mock LLM, a fake database and Redis (or a built-in stand-in), so it needs no keys and no setup. `bun run e2e list` shows the scenarios, `bun run e2e nop` runs three of them, and `E2E_SOAK=500 bun run e2e:soak` plays random games with disconnects, leaves and illegal actions.
 
