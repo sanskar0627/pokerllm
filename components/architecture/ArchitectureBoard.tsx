@@ -1,6 +1,5 @@
 'use client'
 
-import Link from 'next/link'
 import { useCallback, useSyncExternalStore } from 'react'
 import { STORIES } from './board'
 import type { BrainId } from './brains'
@@ -33,7 +32,7 @@ export function ArchitectureBoard({ sketch, brainSketch, characters }: { sketch:
         <button type="button" aria-pressed={!brains} onClick={() => { if (brains) setHash(null) }}>The system</button>
         <button type="button" aria-pressed={brains} onClick={() => setHash('brains')}>The brains</button>
       </div>
-      <Link href="/" className="arch-home">Play<span> PokerLLM</span></Link>
+      <a href="/" className="arch-home">Play<span> PokerLLM</span></a>
     </>
   )
 }

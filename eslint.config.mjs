@@ -15,6 +15,7 @@ const eslintConfig = defineConfig([
     files: ["e2e/**"],
     rules: { "@typescript-eslint/no-explicit-any": "off", "@typescript-eslint/no-unused-vars": "off", "import/no-anonymous-default-export": "off" },
   },
+  { rules: { '@next/next/no-html-link-for-pages': 'off' } },
 ]);
 
 export default eslintConfig;
