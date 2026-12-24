@@ -61,7 +61,7 @@ test('the table talk prompt never holds cards nobody has seen', () => {
     players: s.players.map(p => p.id === 'claude' ? p : { ...p, folded: true }) }
   const after = buildBanterPrompt(won, seat(won, 'Grok'), 'result', [])
   assert.doesNotMatch(after, / of (hearts|spades|clubs|diamonds)/)
-  assert.match(after, /Nobody saw the cards/)
+  assert.match(after, /The other AIs did not see the cards/)
   const shown = { ...s, winners: [{ playerId: 'claude', handName: 'Pair', amount: 800 }],
     players: s.players.map(p => ['claude', 'grok'].includes(p.id) ? p : { ...p, folded: true }) }
   const reveal = buildBanterPrompt(shown, seat(shown, 'Gemini'), 'result', [])

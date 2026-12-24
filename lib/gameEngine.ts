@@ -688,7 +688,7 @@ export function buildClientState(
     if (p.id === requestingPlayerId) {
       return { ...rest, cards }
     }
-    if ((state.phase === 'showdown' || state.runout) && contested && !p.folded) {
+    if (!p.folded && (state.phase === 'showdown' || (state.runout && contested))) {
       return { ...rest, cards }
     }
     return { ...rest, cards: p.cards.map(() => '??') as '??'[] }

@@ -9,6 +9,7 @@ import { isFoldWin, netResult, netText, openCards, readShowdown, type ranOutOfTi
 
 const AUTO_SECONDS = 6
 const FAST_SECONDS = 2
+const LOOK_SECONDS = 5
 const SETTLE_MS    = 500
 const CONFIRM_MS   = 4000
 
@@ -138,7 +139,7 @@ function NetLine({ net, short, className = '' }: { net: number; short?: boolean;
 
 export function FoldWinBar(props: HandEnd) {
   const { winners, players, playerId, late, watchOnly, canRun, autoDeal, onNext } = props
-  const { left, paused, setPaused, nextRef } = useAutoNext(props, FAST_SECONDS)
+  const { left, paused, setPaused, nextRef } = useAutoNext(props, watchOnly || winners[0]?.playerId === playerId ? FAST_SECONDS : LOOK_SECONDS)
   const [mountedAt] = useState(() => Date.now())
   const settled = (run: () => void) => () => { if (Date.now() - mountedAt > SETTLE_MS) run() }
   const net = netResult(players.find(p => p.id === playerId), winners)

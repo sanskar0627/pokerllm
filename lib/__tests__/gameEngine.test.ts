@@ -100,13 +100,12 @@ test('a player who busts stays in the hand record and stats', () => {
   assert.equal(next.handHistory[0].playerActions.claude?.chipChange, -3000)
 })
 
-test('cards never shown down stay secret from opponents and the client', () => {
+test('cards never shown down stay out of the history the AIs read', () => {
   let s = dealHoleCards(table([10_000, 10_000], 0, { watchOnly: false }))
   s = processAction(s, 'claude', 'call')
   s = processAction(s, 'chatgpt', 'check')
   s = processAction(s, 'chatgpt', 'raise', 400)
   s = award(processAction(s, 'claude', 'fold'))
-  assert.equal(buildClientState(s, 'claude').players[1].cards[0], '??')
   const next = rotateBlinds(s)
   const rec = next.handHistory[0].playerActions.chatgpt
   assert.equal(rec.wentToShowdown, false)
@@ -182,4 +181,12 @@ test('500 random hands conserve chips and always finish', () => {
       s = rotateBlinds(s)
     }
   }
+})
+
+test('when everyone folds, the human sees the winner and nobody else', () => {
+  const s = table([9000, 9000, 9000], 0, { watchOnly: false })
+  const players = s.players.map((p, i) => ({ ...p, cards: cards(['As Ad', 'Kc Kd', 'Qc Qd'][i]), folded: i > 0 }))
+  const shown = (state: GameState, viewer: string) => buildClientState(state, viewer).players.map(p => (p.cards as unknown[])[0] !== '??')
+  assert.deepEqual(shown({ ...s, players, phase: 'river' }, 'someone'), [false, false, false])
+  assert.deepEqual(shown({ ...s, players, phase: 'showdown' }, 'someone'), [true, false, false])
 })

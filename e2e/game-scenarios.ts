@@ -20,7 +20,7 @@ export function violations(states: CState[], total: number, me: string, watch: b
     if (!chipsOk(s, total)) bad.add(`${at}: chips do not add up to ${total}`)
     if (s.players.some(p => p.stack < 0 || !Number.isInteger(p.stack) || !Number.isInteger(p.bet))) bad.add(`${at}: broken stack`)
     if (/"(deck|handHistory|playerStats)"/.test(JSON.stringify(s))) bad.add(`${at}: server-only data sent`)
-    for (const p of s.players) if (!watch && p.id !== me && isShown(p) && (!contested(s) || p.folded)) bad.add(`${at}: ${p.name}'s hidden cards sent`)
+    for (const p of s.players) if (!watch && p.id !== me && isShown(p) && (p.folded || !(contested(s) || s.phase === 'showdown'))) bad.add(`${at}: ${p.name}'s hidden cards sent`)
     if (contested(s) && s.players.some(p => p.isActive && !p.folded && p.cards.length > 0 && !isShown(p))) bad.add(`${at}: all-in hand not face up`)
     if (BETTING.includes(s.phase)) {
       const p = s.players[s.currentTurnIdx]

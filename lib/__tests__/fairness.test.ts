@@ -209,7 +209,7 @@ test('a seated human receives nothing that depends on hidden cards', () => {
   const me = HUMAN(id)
   const same = (s: GameState, hidden: (p: Player) => boolean, i: number) => {
     for (const viewer of [me, '']) {
-      const mask = (p: Player) => hidden(p) || (viewer === '' && p.id === me && (s.phase !== 'showdown' || p.folded || !contested(s)))
+      const mask = (p: Player) => hidden(p) || (viewer === '' && p.id === me && (s.phase !== 'showdown' || p.folded))
       const view = buildClientState(s, viewer)
       assert.deepEqual(view, buildClientState(scramble(s, mask, i), viewer))
       for (const secret of ['deck', 'handHistory', 'playerStats']) assert.ok(!(secret in view), secret)
@@ -217,7 +217,7 @@ test('a seated human receives nothing that depends on hidden cards', () => {
   }
   turns.forEach((s, i) => same(s, p => p.id !== me, i))
   ends.forEach((s, i) => {
-    same(s, secretAtEnd(s, me), i)
+    same(s, p => p.id !== me && p.folded, i)
     const ended: GameState = { ...s, phase: 'ended' }
     assert.deepEqual(buildClientState(ended, me), buildClientState(scramble(ended, p => p.id !== me, i), me))
   })

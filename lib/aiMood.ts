@@ -136,7 +136,7 @@ export function feelingsOf(state: GameState, me: Player): Mood[] {
         add('proud', (0.4 + share * 2) * fade, `${ago}, you beat ${name(beaten)} and won ${num(change)}`, beaten)
       }
     }
-    if (change >= state.bigBlind * 3 && !a.wentToShowdown) add('sneaky', (0.5 + share * 2) * fade, `${ago}, they all gave up and nobody saw your cards`)
+    if (change >= state.bigBlind * 3 && !a.wentToShowdown) add('sneaky', (0.5 + share * 2) * fade, `${ago}, they all gave up and no AI saw your cards`)
 
     if (age === 0 && share < 0.05) {
       const rows = Object.entries(h.playerActions).filter(([id]) => id !== me.id).sort((x, y) => (y[1].chipChange ?? 0) - (x[1].chipChange ?? 0))

@@ -116,7 +116,7 @@ const B: Scenario = {
     const leaks: string[] = []
     for (const s of h.states) for (const p of s.players) {
       if (p.id === h.playerId || !isShown(p)) continue
-      if (!(contested(s) && !p.folded)) leaks.push(`round ${s.roundNumber} ${s.phase}: saw ${p.name}'s ${p.cards.map(x => card(x as never)).join(' ')}${p.folded ? ' (folded)' : ' (won uncontested or still betting)'}`)
+      if (p.folded || !(contested(s) || s.phase === 'showdown')) leaks.push(`round ${s.roundNumber} ${s.phase}: saw ${p.name}'s ${p.cards.map(x => card(x as never)).join(' ')}${p.folded ? ' (folded)' : ' (still betting)'}`)
     }
     c.check('no hidden card reaches the human', leaks.length === 0, [...new Set(leaks)].slice(0, 4))
     c.check('contested showdowns do reveal the hands', h.states.some(s => contested(s) && s.players.some(p => p.id !== h.playerId && isShown(p))))

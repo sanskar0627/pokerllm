@@ -212,7 +212,7 @@ export function buildBanterPrompt(state: GameState, me: Player, trigger: BanterT
     ? [
         ...state.winners!.map(w => {
           const p = state.players.find(q => q.id === w.playerId)
-          return `${p ? name(p) : 'Someone'} won ${w.amount} chips${shown.length > 1 ? ` with ${w.handName}` : ' because everyone else folded. Nobody saw the cards'}.`
+          return `${p ? name(p) : 'Someone'} won ${w.amount} chips${shown.length > 1 ? ` with ${w.handName}` : ' because everyone else folded. The other AIs did not see the cards'}.`
         }),
         ...(shown.length > 1 ? shown.map(p => `${name(p)} showed ${cardText(p)}.`) : []),
         ...state.players.filter(p => p.cards.length > 0 && p.stack === 0 && !state.winners!.some(w => w.playerId === p.id))

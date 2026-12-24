@@ -92,7 +92,9 @@ export function PokerTable({ gameState, playerId, connected, thinkingId, winners
     if (!top.best) {
       const iFolded = players.some(p => p.id === playerId && p.folded)
       const headsUp = players.filter(p => p.isActive).length === 2
-      const hand = !iFolded ? 'Everyone else folded' : headsUp ? 'You folded' : 'You and the others folded'
+      const folded = !iFolded ? 'Everyone else folded' : headsUp ? 'You folded' : 'You and the others folded'
+      const held = top.playerId === playerId ? null : bestFive(openCards(players.find(p => p.id === top.playerId)), communityCards)
+      const hand = held ? `Had ${describeHand(held.hand)}. ${folded}` : folded
       return { result: { who: `${nameOf(top.playerId)} ${verb}`, hand }, winning: null }
     }
     return {
