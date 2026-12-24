@@ -4,6 +4,8 @@ import { classifyMade, equity, preflopPercentile, type MadeHand, type PotLayer }
 import { handNumber, rankNotes, type ChatEntry } from '@/lib/aiMemory'
 import { pastHabits, subjectOf, type LongTermMemory } from '@/lib/permanentMemory'
 import { advise, type Advice } from '@/lib/strategy'
+import { realHandsLine } from '@/lib/realHands'
+import { instinct, TRICK_TEXT, type Instinct } from '@/lib/playStyles'
 
 const MAX_PROMPT_CHARS = 14_000
 
@@ -29,6 +31,7 @@ export interface Spot {
   risk:       number
   sidePots:   boolean
   opponents:  number
+  instinct:   Instinct
 }
 
 const live = (s: GameState) => s.players.filter(p => p.isActive && !p.folded)
@@ -63,11 +66,14 @@ export function readSpot(state: GameState, playerId: string, longTerm?: LongTerm
   const past = longTerm ? Object.fromEntries(others.map(p => [p.id, pastHabits(longTerm, subjectOf(p))])) : {}
   const advice = advise(state, playerId, { past })
 
+  const made = board.length >= 3 ? classifyMade(me.cards, board) : null
+  const hold = made ? { rank: 1 - made.beats, outs: made.outs } : { rank: preflopPercentile(me.cards), outs: 0 }
+
   return {
-    legal, risk, advice,
+    legal, risk, advice, made,
+    instinct: instinct(state, me, legal, advice, hold),
     required: risk > 0 ? risk / potIfCalled : 0,
     sidePots: layers.length > 1,
-    made: board.length >= 3 ? classifyMade(me.cards, board) : null,
     equity: advice.equity,
     equityAny: equity(me.cards, board, opps.map(() => 1), 800, layers),
     opponents: opps.length,
@@ -263,6 +269,10 @@ export function buildPrompt({ state, playerId, memory, longTerm, chat, cue, spot
   const values = advice.options.map((o, i) =>
     `${i + 1}. ${o.label}: ${signed(o.ev)} chips${o.action === 'raise' && o.foldAll >= 0.05 ? `, everyone folds ${pct(o.foldAll)} of the time` : ''}`)
 
+  const facts = realHandsLine(state, legal)
+  const idea = spot.instinct
+  const gut = `${idea.action}${idea.amount ? ` to ${idea.amount}` : ''}. ${TRICK_TEXT[idea.trick]}`
+
   const potNow = state.pot + legal.callAmount
   const sizes = ([['Third pot', 0.33], ['half', 0.5], ['two thirds', 0.67], ['pot', 1]] as const)
     .map(([label, f]) => [label, Math.round(state.currentBet + potNow * f)] as const)
@@ -297,6 +307,8 @@ export function buildPrompt({ state, playerId, memory, longTerm, chat, cue, spot
       `YOUR CARDS: ${cardsStr(me.cards)}\nBOARD: ${state.communityCards.length ? cardsStr(state.communityCards) : 'none yet'}\nPOT: ${num(state.pot)}\nYOUR STACK: ${num(me.stack)} (${Math.round(me.stack / state.bigBlind)} BB), already in this pot: ${num(me.totalBet)}\nMOST YOU CAN WIN OR LOSE FROM HERE THIS HAND: ${num(effective - me.bet)}\nPOSITION: ${position(state, me)}`,
       `MATHS (computed, trust it)\n${maths.join('\n')}`,
       `WHAT EACH OPTION IS WORTH (simulated against each opponent's likely hands and habits; folding is 0, best first)\n${values.join('\n')}`,
+      `YOUR GUT SAYS\n${gut}`,
+      facts && `FROM 2.5 MILLION REAL HANDS (averages, what you know about these players matters more)\n${facts}`,
       `ACTION THIS HAND\n${streetLog(state, playerId)}`,
       line.length ? `YOUR THINKING SO FAR THIS HAND (stay consistent unless something changed)\n${line.join('\n')}` : '',
       `OPPONENTS STILL IN\n${inHand.map(p => opponentBlock(state, p, memory, longTerm, detail)).join('\n')}`,

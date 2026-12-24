@@ -237,7 +237,7 @@ export interface Advice {
 
 export function advise(
   state: GameState, playerId: string,
-  { samples = 700, past = {}, params: P = PARAMS }: { samples?: number; past?: Record<string, PastHabits>; params?: StrategyParams } = {},
+  { samples = 700, past = {}, params: P = PARAMS, also }: { samples?: number; past?: Record<string, PastHabits>; params?: StrategyParams; also?: number } = {},
 ): Advice {
   const me = state.players.find(p => p.id === playerId)!
   const legal = getLegalActions(state, playerId)
@@ -286,6 +286,7 @@ export function advise(
       ? real <= bb * 20 || (state.currentBet > bb && real <= state.currentBet * 4.5)
       : real - state.currentBet <= after * 1.8
     if (sane || tos.size === 0) tos.add(legal.maxRaiseTo)
+    if (also) tos.add(clamp(also, legal.minRaiseTo, legal.maxRaiseTo))
     for (const to of tos) options.push({
       action: 'raise', amount: to, ev: 0, foldAll: 0, to,
       label: to === legal.maxRaiseTo ? `all-in ${to}` : `raise to ${to}`,

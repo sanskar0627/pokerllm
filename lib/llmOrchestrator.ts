@@ -11,7 +11,7 @@ import {
 } from '@/lib/aiMemory'
 import { promoteGameLearnings, recall, subjectOf, type LongTermMemory } from '@/lib/permanentMemory'
 import { buildPrompt, buildReflectionPrompt, fmt, foldIsGiveaway, readSpot, safeName, type Spot } from '@/lib/aiContext'
-import { valueOf } from '@/lib/strategy'
+import { advise, valueOf } from '@/lib/strategy'
 import { REFLECT_SYSTEM, buildBanterSystem, buildSystemPrompt } from '@/lib/aiPersonas'
 
 export { addChatMessage, addThinkingEntry, clearGameMemory, clearTableHistory, getChat, getChatHistory, getGameMemories, getThinkingLog, rehydrateAIMemory } from '@/lib/aiMemory'
@@ -153,19 +153,24 @@ function recallFor(state: GameState, player: Player): Promise<LongTermMemory> {
 }
 
 export function autoAction(spot: Spot): { action: PlayerAction; amount: number } {
-  const { action, amount } = spot.advice.pickOne
+  const { action, amount } = spot.instinct
   return { action, amount }
 }
 
 export function checkMove(d: Pick<Decision, 'action' | 'amount'>, spot: Spot, state: GameState): { action: PlayerAction; amount: number; saved: number } {
   const keep = { action: d.action, amount: d.amount, saved: 0 }
   if (process.env.AI_SAFETY_NET === 'off') return keep
+  const gut = spot.instinct
+  if (d.action === gut.action && (d.action !== 'raise' || Math.abs(d.amount - gut.amount) <= gut.amount * 0.25)) return keep
   const allowed = Math.max(state.bigBlind * 1.5, state.pot * 0.12)
 
-  const { options } = spot.advice
+  const raises = spot.advice.options.filter(o => o.action === 'raise').map(o => o.amount)
+  const unusual = d.action === 'raise' && !raises.some(a => d.amount <= a * 1.4 && d.amount >= a / 1.6)
+  const advice = unusual ? advise(state, state.players[state.currentTurnIdx].id, { also: d.amount }) : spot.advice
+  const { options } = advice
   const calm = options.filter(o => o.action !== 'raise' || (d.action === 'raise' && o.amount < d.amount))
   const better = calm.reduce((a, b) => (b.ev > a.ev ? b : a))
-  const saved = better.ev - valueOf(spot.advice, d.action, d.amount)
+  const saved = better.ev - valueOf(advice, d.action, d.amount)
   if (better.action === d.action && better.action !== 'raise') return keep
   return saved > allowed ? { action: better.action, amount: better.amount, saved } : keep
 }
@@ -258,7 +263,9 @@ export async function getAIDecision(state: GameState, playerId: string): Promise
     let longTerm = NOTHING
     await within(RECALL_WAIT_MS * 2, recallFor(state, player).then(m => { longTerm = m }))
     if (longTerm.human) spot = readSpot(state, playerId, longTerm)
-    const prompt = buildPrompt({ state, playerId, memory: getMemory(state.id, playerId), longTerm, chat: getChat(state.id), spot, cue: talkCue(state, player, getChat(state.id)) })
+    const seated = new Set(state.players.map(p => p.name))
+    const talk = state.watchOnly ? getChat(state.id).filter(c => seated.has(c.playerName)) : getChat(state.id)
+    const prompt = buildPrompt({ state, playerId, memory: getMemory(state.id, playerId), longTerm, chat: talk, spot, cue: talkCue(state, player, talk) })
     const d = await Promise.race([askForDecision(state, player, prompt, abort.signal), outOfTime])
     recordSuccess(circuit)
 
@@ -302,7 +309,10 @@ const BANTER_BUDGET_MS = 12_000
 
 export async function banter(state: GameState, speaker: Player, trigger: BanterTrigger): Promise<string | null> {
   if (!speaker.model || isCircuitOpen(circuitKey(state.userId, speaker.model))) return null
-  const signal = AbortSignal.timeout(BANTER_BUDGET_MS)
+  const over = new AbortController()
+  const running = reflecting.get(state.id) ?? new Set()
+  reflecting.set(state.id, running.add(over))
+  const signal = AbortSignal.any([over.signal, AbortSignal.timeout(BANTER_BUDGET_MS)])
   try {
     const runtime = await resolveProviderRuntime(state.userId, speaker.model)
     if (!runtime?.apiKey || !runtime.model) return null
@@ -316,6 +326,9 @@ export async function banter(state: GameState, speaker: Player, trigger: BanterT
   } catch (err) {
     console.warn(`[LLM] ${speaker.model} banter skipped: ${classifyError(err).kind}`)
     return null
+  } finally {
+    running.delete(over)
+    if (running.size === 0 && reflecting.get(state.id) === running) reflecting.delete(state.id)
   }
 }
 
@@ -411,10 +424,9 @@ async function consolidate(state: GameState, outcome: 'finished' | 'unfinished')
       const p = state.players.find(q => q.id === id)
       return p?.model ? promoteGameLearnings(p.model, mem, state, outcome) : null
     }))
-    const turn = (saving.get(state.userId) ?? Promise.resolve()).then(save)
+    const turn = (saving.get(state.userId) ?? Promise.resolve()).catch(() => {}).then(save)
     saving.set(state.userId, turn)
-    await turn
-    if (saving.get(state.userId) === turn) saving.delete(state.userId)
+    await turn.finally(() => { if (saving.get(state.userId) === turn) saving.delete(state.userId) })
   } catch (err) {
     console.error(`[memory] could not finish game ${state.id}:`, (err as Error).message)
   }
