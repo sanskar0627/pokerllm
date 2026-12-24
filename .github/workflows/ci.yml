@@ -90,3 +90,14 @@ jobs:
           KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
       - name: Check the public site
         run: curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null https://poker.sanskarshukla.com/login
+
+  indexnow:
+    name: Tell Bing and other IndexNow engines
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun scripts/indexnow.ts

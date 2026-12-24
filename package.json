@@ -13,6 +13,7 @@
     "e2e:soak": "E2E_SOAK=${E2E_SOAK:-200} bun e2e/run.ts s",
     "play": "bun e2e/play.ts",
     "arena": "bun scripts/arena.ts",
+    "indexnow": "bun scripts/indexnow.ts",
     "check": "bun run typecheck && bun run lint && bun run test && bun run e2e",
     "postinstall": "prisma generate"
   },
