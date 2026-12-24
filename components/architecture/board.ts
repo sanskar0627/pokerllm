@@ -41,7 +41,7 @@ export interface Step {
   text: string
 }
 
-export interface Story { id: string; title: string; steps: Step[] }
+export interface Story { id: string; title: string; note: { x: number; y: number; w: number; h: number }; steps: Step[] }
 
 export const FRAMES = [
   { id: 'server', title: 'One server, running Docker', x: 400, y: 36, w: 1240, h: 844 },
@@ -219,7 +219,7 @@ export const EDGES: BoardEdge[] = [
 
 export const STORIES: Story[] = [
   {
-    id: 'raise', title: 'You press Raise',
+    id: 'raise', title: 'You press Raise', note: { x: 44, y: 486, w: 336, h: 380 },
     steps: [
       { path: [{ edge: 'you-table' }], packet: 'raise 600', at: ['you', 'table'], text: 'You raise to 600. The page helps you pick a legal amount, but it decides nothing.' },
       { path: [{ edge: 'table-caddy' }, { edge: 'caddy-socket' }], packet: 'raise 600', at: ['table', 'caddy', 'socket'], text: 'The move travels on a WebSocket that is already open. Caddy handles HTTPS and passes it on to the app.' },
@@ -231,7 +231,7 @@ export const STORIES: Story[] = [
     ],
   },
   {
-    id: 'ai-turn', title: 'An AI takes its turn',
+    id: 'ai-turn', title: 'An AI takes its turn', note: { x: 44, y: 486, w: 336, h: 380 },
     steps: [
       { path: [{ edge: 'socket-ai' }], packet: 'Claude to act', at: ['socket', 'ai'], text: 'Each table has one loop for AI turns, so two models can never act at the same time. A two-minute clock starts.' },
       { path: [{ edge: 'ai-memory', back: true }], packet: 'notes', at: ['memory', 'ai'], text: 'First, what does this model know? Its own thoughts in this hand, its reads from this game, and notes from past games with you.' },
@@ -246,7 +246,7 @@ export const STORIES: Story[] = [
     ],
   },
   {
-    id: 'memory', title: 'The AI remembers you',
+    id: 'memory', title: 'The AI remembers you', note: { x: 1650, y: -178, w: 336, h: 390 },
     steps: [
       { path: [{ edge: 'ai-memory' }], packet: 'bluffs rivers', at: ['ai', 'memory'], text: 'While it plays, a model can write a short note about anyone at the table. For example: you bluff on the river.' },
       { at: ['memory'], text: 'If it notices the same thing again, the note gets stronger. If it notices the opposite, the note gets weaker. There is room for eight notes per opponent.' },
@@ -257,17 +257,17 @@ export const STORIES: Story[] = [
     ],
   },
   {
-    id: 'key', title: 'You add an API key',
+    id: 'key', title: 'You add an API key', note: { x: 44, y: 486, w: 336, h: 380 },
     steps: [
       { path: [{ edge: 'table-caddy' }, { edge: 'caddy-api' }], packet: 'your key', at: ['table', 'caddy', 'api'], text: 'You paste your key in settings. It goes over HTTPS to the API, which first checks your session and that the request came from this site.' },
-      { at: ['api', 'providers'], text: 'The server asks the provider if the key works. You may also give your own address, so addresses inside a private network are blocked, even when a normal domain name points there.' },
+      { at: ['api', 'providers'], text: 'The server asks the provider if the key works. You may give your own address too, but never one that leads into a private network.' },
       { path: [{ edge: 'api-vault' }], packet: 'your key', at: ['api', 'vault'], text: 'The vault encrypts it with AES-256-GCM and mixes your user id in.' },
       { path: [{ edge: 'api-postgres' }], packet: 'scrambled', at: ['api', 'postgres'], text: 'Only the encrypted form is stored. If that row were copied to another account, it could not be opened there.' },
       { at: ['vault'], text: 'No request can ever read the key back, not even yours. It is opened only when one of your AI seats has to act.' },
     ],
   },
   {
-    id: 'restart', title: 'The server restarts mid-hand',
+    id: 'restart', title: 'The server restarts mid-hand', note: { x: 44, y: 486, w: 336, h: 380 },
     steps: [
       { at: ['live'], text: 'Every table lives in memory, so a stopped process would lose them all. This is how it does not.' },
       { path: [{ edge: 'live-redis' }], packet: 'all games', at: ['live', 'redis'], text: 'On a planned stop, every open table is written out first. After a crash, the copies in Redis are at most a quarter of a second old.' },
@@ -278,7 +278,7 @@ export const STORIES: Story[] = [
     ],
   },
   {
-    id: 'release', title: 'A push goes live',
+    id: 'release', title: 'A push goes live', note: { x: 420, y: 908, w: 640, h: 190 },
     steps: [
       { at: ['github'], text: 'A push to main starts the tests: types, lint, unit tests and whole games played against a fake AI. One failure stops everything here.' },
       { path: [{ edge: 'github-registry' }], packet: 'image', at: ['github', 'registry'], text: 'The app is built once and stored under the id of its commit.' },

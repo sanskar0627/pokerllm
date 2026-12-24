@@ -59,7 +59,7 @@ The system is a single custom server that fuses Next.js and Socket.io on one por
                                         └──────────┘
 ```
 
-**Interactive map.** [poker.sanskarshukla.com/architecture](https://poker.sanskarshukla.com/architecture) shows the whole system on one whiteboard and plays six stories through it, step by step.
+**Interactive map.** [poker.sanskarshukla.com/architecture](https://poker.sanskarshukla.com/architecture) shows the whole system on one whiteboard and plays six stories through it, step by step. A second board looks inside five AI players: own cards, own personality, own notes, nothing shared.
 
 **Game engine as pure functions.** Deck, betting rounds, side pots, phase transitions, and showdown evaluation are all pure TypeScript — every action takes a state and returns a new state, nothing mutates. Showdown ranks the best 5-card hand from all 21 combinations of 7 cards, with full tie-break and split-pot handling. Pure functions made the hardest poker logic (multi-way all-in side pots) testable in isolation.
 

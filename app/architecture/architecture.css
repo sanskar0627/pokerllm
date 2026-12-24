@@ -61,18 +61,26 @@
   .arch-fill { animation: arch-appear 0.5s calc(350ms + var(--i) * 70ms) backwards; }
   .arch-name, .arch-sub { animation: arch-appear 0.4s calc(250ms + var(--i) * 70ms) backwards; }
   .arch-late { animation: arch-appear 0.3s calc(1300ms + var(--i) * 60ms) backwards; }
-  .arch-teller p { animation: arch-appear 0.35s; }
+  .arch-sticky p span { animation: arch-appear 0.25s calc(var(--i) * 28ms) backwards; }
+  .arch-node.is-hot { transform-box: fill-box; transform-origin: center; animation: arch-pop 0.5s; }
+  .arch-cell.is-new { animation: arch-write 0.45s calc(150ms + var(--i) * 320ms) backwards; }
+  .arch-cell.is-move { animation-delay: calc(420ms + var(--i) * 320ms); }
+  .arch-face { transform-box: fill-box; transform-origin: center; animation: arch-nod 0.6s calc(100ms + var(--i) * 320ms); }
+  .arch-event { animation: arch-appear 0.4s; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .arch-world { transition: none; }
+  .arch-world, .arch-layer { transition: none; }
+  .arch-pulse { display: none; }
 }
 @keyframes arch-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes arch-pop { 40% { transform: scale(1.07); } }
+@keyframes arch-nod { 30% { transform: rotate(-9deg) scale(1.08); } 65% { transform: rotate(7deg); } }
+@keyframes arch-write { from { opacity: 0; transform: translateY(8px) scale(0.97); } }
 @keyframes arch-appear { from { opacity: 0; } }
 
 .arch-home,
 .arch-zoom,
-.arch-stories,
-.arch-teller,
+.arch-bar,
 .arch-details {
   position: absolute;
   background: #fff;
@@ -88,40 +96,52 @@
 .arch-zoom button:hover { background: #f1f0ff; }
 .arch svg[viewBox='0 0 20 20'] { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 
-.arch-stories {
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 4px;
-  padding: 5px;
-  border-radius: 14px;
-}
-.arch-stories button { padding: 9px 14px; border-radius: 10px; white-space: nowrap; }
+.arch-bar { left: 50%; bottom: 14px; transform: translateX(-50%); border-radius: 14px; }
+.arch-stories { display: flex; gap: 2px; padding: 4px; font-size: 17px; }
+.arch-stories button { min-height: 40px; padding: 6px 13px; border-radius: 10px; white-space: nowrap; }
 .arch-stories button:hover { background: #e3e2fe; }
+.arch-stories button[aria-pressed='true'] { background: #ffec99; }
+.arch .is-main { background: var(--pick); color: #fff; }
+.arch .is-main:hover { background: #5753c9; }
 
-.arch-teller {
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  width: min(760px, calc(100% - 32px));
-  padding: 16px 20px;
-  border-radius: 16px;
-}
-.arch-teller header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; color: var(--quiet); }
-.arch-teller h2 { font-size: 18px; font-weight: 400; }
-.arch-teller header button { text-decoration: underline; text-underline-offset: 3px; padding: 4px 0; }
-.arch-teller p { font-size: 22px; line-height: 1.38; margin: 6px 0 14px; min-height: 3.6em; text-wrap: pretty; }
-.arch-teller footer { display: flex; align-items: center; gap: 8px; }
-.arch-teller footer > button { min-height: 44px; padding: 0 18px; border-radius: 10px; background: #f1f3f5; }
-.arch-teller footer > button:hover { background: #e3e2fe; }
-.arch-teller footer > button:disabled { opacity: 0.4; cursor: default; background: #f1f3f5; }
-.arch-teller footer > button.is-main { background: var(--pick); color: #fff; }
-.arch-teller footer > button.is-main:hover { background: #5753c9; }
-.arch-teller ol { flex: 1; display: flex; justify-content: center; }
-.arch-teller li button { display: block; width: 26px; height: 44px; }
+.arch-teller { padding: 4px; }
+.arch-teller > p { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.arch-teller > div { display: flex; align-items: center; gap: 4px; }
+.arch-teller > div > button { min-width: 44px; min-height: 40px; padding: 0 15px; border-radius: 10px; font-size: 17px; }
+.arch-teller > div > button:not(.is-main):hover { background: #e3e2fe; }
+.arch-teller > div > button:disabled { opacity: 0.35; cursor: default; background: none; }
+.arch-teller .is-close { display: grid; place-items: center; padding: 0; }
+.arch-teller ol { display: flex; padding: 0 4px; }
+.arch-teller li button { display: block; width: 22px; height: 40px; }
 .arch-teller li button::before { content: ''; display: block; width: 11px; height: 11px; margin: auto; border-radius: 50%; border: 2px solid var(--pick); }
 .arch-teller li button[aria-current]::before { background: var(--pick); }
+
+.arch-tabs { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 2px; padding: 4px; border-radius: 14px; background: #fff; border: 1.5px solid var(--line); box-shadow: 0 2px 10px rgb(30 30 60 / 0.09); }
+.arch-tabs button { min-height: 40px; padding: 4px 18px; border-radius: 10px; }
+.arch-tabs button[aria-pressed='true'] { background: #e3e2fe; }
+
+.arch-layer { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; transition: transform 0.9s cubic-bezier(0.3, 0, 0.15, 1); pointer-events: none; }
+.arch-sticky { position: absolute; padding: 18px 22px 24px; background: #fff3bf; box-shadow: 0 6px 12px rgb(60 50 0 / 0.18); rotate: -1deg; font-size: 27px; line-height: 1.32; }
+.arch-sticky strong { display: block; margin-bottom: 6px; font-weight: 400; font-size: 21px; color: #7a6400; }
+.arch-sticky.is-quiet { font-size: 24px; }
+
+.arch-cell { position: absolute; display: flex; flex-direction: column; font-size: 25px; line-height: 1.24; transition: opacity 0.4s; }
+.arch-cell strong { font-weight: 400; font-size: 33px; line-height: 1.1; margin-top: 8px; }
+.arch-cell span { font-size: 21px; line-height: 1.2; }
+.arch-cell em { font-style: normal; font-size: 19px; color: var(--quiet); margin: 4px 0 1px; }
+.arch-cell.is-move { align-items: flex-start; gap: 8px; }
+.arch-cell b { font-weight: 400; font-size: 25px; padding: 3px 14px; border: 2px solid var(--ink); border-radius: 12px; background: #ffd43b; }
+.arch-cell q { quotes: '“' '”'; }
+.is-dim { opacity: 0.16; }
+.arch-part, .arch-title, .arch-hint, .arch-face, .arch-paper { transition: opacity 0.4s; }
+.arch-paper rect, .arch-white { fill: #fff; }
+.arch-svg .arch-label { font-size: 21px; fill: #3b3d42; }
+.arch-svg .arch-hint { font-size: 25px; fill: var(--quiet); }
+.arch-svg .arch-event { font-size: 36px; }
+.arch-svg .arch-drawer { font-size: 26px; }
+.arch-svg .arch-wall { stroke: #868e96; stroke-width: 3; stroke-dasharray: 14 9; }
+.arch-svg .arch-wall.is-hot { stroke: #e03131; stroke-width: 6; stroke-dasharray: none; }
+.arch-svg .arch-pulse { fill: var(--pick); }
 
 .arch-details { top: 16px; right: 16px; bottom: 18px; width: 390px; border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; }
 .arch-details-top { display: flex; justify-content: space-between; align-items: center; padding: 12px 10px 12px 22px; }
@@ -133,28 +153,31 @@
 .arch-details p { margin-top: 2px; }
 .arch-details a { text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 
+.arch-details li { margin-top: 2px; }
+
 @media (min-width: 760px) {
-  .arch:has(.arch-details) .arch-teller { left: calc((100% - 422px) / 2); width: min(760px, calc(100% - 454px)); }
-  .arch:has(.arch-details) .arch-stories { left: calc((100% - 422px) / 2); width: max-content; max-width: calc(100% - 454px); overflow-x: auto; }
-}
-@media (max-width: 1340px) {
-  .arch-stories button { padding: 9px 10px; font-size: 16px; }
+  .arch:has(.arch-details) .arch-bar { left: calc((100% - 422px) / 2); max-width: calc(100% - 454px); overflow-x: auto; }
+  .arch:has(.arch-details) .arch-tabs { left: calc((100% - 422px) / 2); }
 }
 @media (max-width: 1179px) {
-  .arch-stories { display: grid; grid-template-columns: repeat(3, auto); }
+  .arch-stories:not(.is-brains) { display: grid; grid-template-columns: repeat(3, auto); }
 }
 @media (max-width: 759px) {
-  .arch-zoom { top: 12px; left: 12px; }
-  .arch-home { top: 12px; right: 12px; }
-  .arch-stories { bottom: 12px; width: calc(100% - 24px); max-width: none; display: grid; grid-template-columns: 1fr 1fr; }
-  .arch-stories button { white-space: normal; text-align: left; font-size: 16px; line-height: 1.25; min-height: 44px; padding: 8px 10px; }
-  .arch-teller { bottom: 12px; width: calc(100% - 24px); padding: 12px 14px; }
-  .arch-teller p { font-size: 18px; margin-bottom: 10px; min-height: 5.6em; }
-  .arch-teller footer { gap: 6px; }
-  .arch-teller footer > button { padding: 0 11px; }
-  .arch-teller ol { min-width: 0; }
+  .arch-zoom, .arch-home span { display: none; }
+  .arch-tabs { top: 10px; left: 12px; transform: none; }
+  .arch-tabs button { padding: 4px 13px; }
+  .arch-home { top: 14px; right: 12px; }
+  .arch-bar { bottom: 10px; width: calc(100% - 24px); }
+  .arch-stories, .arch-stories:not(.is-brains) { display: grid; grid-template-columns: 1fr 1fr; }
+  .arch-stories button { white-space: normal; text-align: left; font-size: 16px; line-height: 1.2; min-height: 44px; padding: 6px 10px; }
+  .arch-teller { padding: 10px 12px 8px; }
+  .arch-teller > p { position: static; width: auto; height: auto; clip-path: none; font-size: 17px; line-height: 1.35; min-height: 5.4em; text-wrap: pretty; }
+  .arch-teller > div { justify-content: space-between; gap: 2px; margin-top: 4px; }
+  .arch-teller > div > button { padding: 0 11px; min-height: 44px; }
+  .arch-teller ol { flex: 1; min-width: 0; justify-content: center; }
   .arch-teller li { flex: 0 1 16px; min-width: 0; }
-  .arch-teller li button { width: 100%; }
+  .arch-teller li button { width: 100%; height: 44px; }
   .arch-teller li button::before { width: 9px; height: 9px; }
+  .arch-canvas .arch-sticky { display: none; }
   .arch-details { top: auto; left: 12px; right: 12px; bottom: 12px; width: auto; max-height: 72%; }
 }
