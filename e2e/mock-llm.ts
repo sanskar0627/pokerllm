@@ -66,6 +66,8 @@ export function readOptions(text: string): Options {
 }
 
 function best(text: string, o: Options): { action: string; amount: number } | null {
+  const gut = text.match(/YOUR GUT SAYS\n(check|call|fold|raise)(?: to (\d+))?/)
+  if (gut) return { action: gut[1], amount: Number(gut[2] ?? 0) }
   const line = text.match(/WHAT EACH OPTION IS WORTH[^\n]*\n1\. ([^\n]+)/)?.[1] ?? ''
   const action = line.match(/fold|check|call|raise|bet|all-in/i)?.[0].toLowerCase()
   if (!action) return null
